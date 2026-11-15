@@ -45,14 +45,20 @@ export const Route = createFileRoute("/dealer")({
 export function DealerWorkspace({
   expectedRole,
 }: {
-  expectedRole: "OWNER" | "SALESPERSON";
+  expectedRole: "OWNER" | "YARD_MANAGER" | "SALESPERSON";
 }) {
   const [currentRole, setCurrentRole] = useState<
     "OWNER" | "YARD_MANAGER" | "SALESPERSON" | "BROKER" | null
   >(null);
   const [section, setSection] = useState<
     "overview" | "inventory" | "staff" | "sales"
-  >(expectedRole === "OWNER" ? "overview" : "inventory");
+  >(
+    expectedRole === "OWNER"
+      ? "overview"
+      : expectedRole === "SALESPERSON"
+        ? "sales"
+        : "inventory",
+  );
   const [costingOpen, setCostingOpen] = useState(false);
   const [liveDashboard, setLiveDashboard] = useState<Awaited<
     ReturnType<typeof getDealerDashboard>
@@ -63,6 +69,12 @@ export function DealerWorkspace({
   const addWorker = useServerFn(createDealerWorker);
   const resetPassword = useServerFn(resetWorkerPassword);
   const [creatingWorker, setCreatingWorker] = useState(false);
+
+  const roleLabel = {
+    OWNER: "Yard owner",
+    YARD_MANAGER: "Yard manager",
+    SALESPERSON: "Salesperson",
+  }[expectedRole];
 
   async function loadOwnerDashboard() {
     setLoadingDashboard(true);
@@ -76,7 +88,7 @@ export function DealerWorkspace({
         setLiveDashboard(null);
         setCurrentRole(null);
         throw new Error(
-          `Sign in with an active ${expectedRole === "OWNER" ? "yard owner" : "salesperson"} account to open this page.`,
+          `Sign in with an active ${roleLabel.toLowerCase()} account to open this page.`,
         );
       }
       toast.success("Live dealer records loaded.");
@@ -108,8 +120,12 @@ export function DealerWorkspace({
       const name = String(form.get("workerName")).trim();
       const email = String(form.get("workerEmail")).trim();
       const workspaceRole = String(form.get("workspaceRole"));
-      if (workspaceRole !== "BROKER" && workspaceRole !== "SALESPERSON") {
-        throw new Error("Choose either the broker or salesperson role.");
+      if (
+        workspaceRole !== "BROKER" &&
+        workspaceRole !== "SALESPERSON" &&
+        workspaceRole !== "YARD_MANAGER"
+      ) {
+        throw new Error("Choose a valid staff role.");
       }
       const result = await addWorker({
         data: {
@@ -117,7 +133,8 @@ export function DealerWorkspace({
           fullName: name,
           email,
           workspaceRole,
-          temporaryPassword: String(form.get("temporaryPassword") ?? "") || null,
+          temporaryPassword:
+            String(form.get("temporaryPassword") ?? "") || null,
         },
       });
       setLiveDashboard((current) =>
@@ -143,8 +160,8 @@ export function DealerWorkspace({
       formElement.reset();
       toast.success(
         result.loginCreated
-          ? `${workspaceRole === "BROKER" ? "Broker" : "Salesperson"} added. Share the temporary password privately; they must change it on first sign-in.`
-          : `${workspaceRole === "BROKER" ? "Broker" : "Salesperson"} added. They can sign in with Google using this email.`,
+          ? `${workspaceRole === "BROKER" ? "Broker" : workspaceRole === "YARD_MANAGER" ? "Yard manager" : "Salesperson"} added. Share the temporary password privately; they must change it on first sign-in.`
+          : `${workspaceRole === "BROKER" ? "Broker" : workspaceRole === "YARD_MANAGER" ? "Yard manager" : "Salesperson"} added. They can sign in with Google using this email.`,
       );
     } catch (error) {
       console.error("Could not add dealer staff", error);
@@ -156,7 +173,10 @@ export function DealerWorkspace({
     }
   }
 
-  async function resetStaffPassword(workerId: string, temporaryPassword: string) {
+  async function resetStaffPassword(
+    workerId: string,
+    temporaryPassword: string,
+  ) {
     if (!liveDashboard) return;
     await resetPassword({
       data: { dealerId: liveDashboard.dealerId, workerId, temporaryPassword },
@@ -215,13 +235,13 @@ export function DealerWorkspace({
 
   return (
     <PortalShell
-      title={
-        expectedRole === "OWNER" ? "Owner Workspace" : "Salesperson Workspace"
-      }
+      title={`${expectedRole === "OWNER" ? "Owner" : roleLabel} Workspace`}
       description={
         expectedRole === "OWNER"
           ? "Manage staff, yard inventory, sales, and all yard activity."
-          : "Add and update vehicle listings, record sales, and share this yard's marketplace."
+          : expectedRole === "YARD_MANAGER"
+            ? "Add and update vehicle listings, record sales, and share this yard's marketplace."
+            : "Record vehicle sales and review completed sales for this yard."
       }
     >
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border bg-card p-4">
@@ -247,7 +267,7 @@ export function DealerWorkspace({
               ? "Refresh workspace"
               : "Load workspace"}
         </button>
-        {expectedRole === "SALESPERSON" && liveDashboard && (
+        {expectedRole === "YARD_MANAGER" && liveDashboard && (
           <YardQrCodeButton
             yardName={liveDashboard.yardName}
             slug={liveDashboard.yardSlug}
@@ -276,13 +296,15 @@ export function DealerWorkspace({
                 </button>
               </>
             )}
-            <button
-              type="button"
-              onClick={() => setSection("inventory")}
-              className={`border-b-2 px-3 py-2 text-sm font-semibold ${section === "inventory" ? "border-primary text-primary" : "border-transparent text-muted-foreground"}`}
-            >
-              Vehicle Inventory
-            </button>
+            {expectedRole !== "SALESPERSON" && (
+              <button
+                type="button"
+                onClick={() => setSection("inventory")}
+                className={`border-b-2 px-3 py-2 text-sm font-semibold ${section === "inventory" ? "border-primary text-primary" : "border-transparent text-muted-foreground"}`}
+              >
+                Vehicle Inventory
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setSection("sales")}
@@ -309,7 +331,7 @@ export function DealerWorkspace({
               onDeactivateLiveWorker={(id) => void deactivateLiveWorker(id)}
               onResetPassword={resetStaffPassword}
             />
-          ) : section === "inventory" ? (
+          ) : section === "inventory" && expectedRole !== "SALESPERSON" ? (
             <InventoryManagement
               dashboard={liveDashboard}
               onAddVehicle={() => setCostingOpen(true)}
@@ -329,15 +351,10 @@ export function DealerWorkspace({
         </section>
       ) : (
         <section className="rounded-2xl border border-dashed bg-card p-8 text-center">
-          <h2 className="text-lg font-semibold">
-            {expectedRole === "OWNER"
-              ? "Owner access required"
-              : "Salesperson access required"}
-          </h2>
+          <h2 className="text-lg font-semibold">{roleLabel} access required</h2>
           <p className="mt-2 text-sm text-muted-foreground">
-            Sign in with an email matching an active{" "}
-            {expectedRole === "OWNER" ? "owner" : "salesperson"} account for a
-            car yard, then load this workspace.
+            Sign in with an email matching an active {roleLabel.toLowerCase()}{" "}
+            account for a car yard, then load this workspace.
           </p>
         </section>
       )}
@@ -500,12 +517,15 @@ function EditVehicleDialog({
           portClearanceFees: Number(form.get("portClearanceFees")),
           flatbedTransport: Number(form.get("flatbedTransport")),
           brokerWholesalePrice: Number(form.get("brokerWholesalePrice")),
-          brokerCommissionRatePercent: Number(form.get("brokerCommissionRatePercent")),
+          brokerCommissionRatePercent: Number(
+            form.get("brokerCommissionRatePercent"),
+          ),
           sourceCountry: String(form.get("sourceCountry") || "") || null,
           sourceSeller: String(form.get("sourceSeller") || "") || null,
           titleStatus: String(form.get("titleStatus") || "") || null,
           logbookNumber: String(form.get("logbookNumber") || "") || null,
-          importEntryNumber: String(form.get("importEntryNumber") || "") || null,
+          importEntryNumber:
+            String(form.get("importEntryNumber") || "") || null,
           conditionGrade: String(form.get("conditionGrade") || "") || null,
           accidentHistory: String(form.get("accidentHistory") || "") || null,
           serviceHistory: String(form.get("serviceHistory") || "") || null,
@@ -522,7 +542,9 @@ function EditVehicleDialog({
           await deleteImageUploads({ data: { imageIds: removedImageIds } });
         } catch (error) {
           console.error("Could not clean up removed vehicle images", error);
-          toast.error("Vehicle saved, but removed image files could not be cleaned up.");
+          toast.error(
+            "Vehicle saved, but removed image files could not be cleaned up.",
+          );
         }
       }
       toast.success("Vehicle details updated.");
@@ -535,7 +557,10 @@ function EditVehicleDialog({
         try {
           await deleteImageUploads({ data: { imageIds: orphanedIds } });
         } catch (cleanupError) {
-          console.error("Could not clean up vehicle image uploads", cleanupError);
+          console.error(
+            "Could not clean up vehicle image uploads",
+            cleanupError,
+          );
         }
       }
       console.error("Could not update vehicle details", error);
@@ -558,7 +583,9 @@ function EditVehicleDialog({
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="space-y-5">
-          <h3 className="text-sm font-semibold">Basic vehicle identification &amp; specs</h3>
+          <h3 className="text-sm font-semibold">
+            Basic vehicle identification &amp; specs
+          </h3>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="space-y-1.5 text-sm font-medium">
               Brand
@@ -592,35 +619,74 @@ function EditVehicleDialog({
             </label>
             <label className="space-y-1.5 text-sm font-medium">
               Mileage (km)
-              <input name="mileageKm" type="number" min="0" defaultValue={vehicle.mileage_km} required className="h-10 w-full rounded-lg border bg-background px-3 font-normal" />
+              <input
+                name="mileageKm"
+                type="number"
+                min="0"
+                defaultValue={vehicle.mileage_km}
+                required
+                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+              />
             </label>
             <label className="space-y-1.5 text-sm font-medium">
               Engine (cc)
-              <input name="engineCc" type="number" min="1" defaultValue={vehicle.engine_cc ?? ""} className="h-10 w-full rounded-lg border bg-background px-3 font-normal" />
+              <input
+                name="engineCc"
+                type="number"
+                min="1"
+                defaultValue={vehicle.engine_cc ?? ""}
+                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+              />
             </label>
             <label className="space-y-1.5 text-sm font-medium">
               Transmission
-              <input name="transmission" defaultValue={vehicle.transmission} required className="h-10 w-full rounded-lg border bg-background px-3 font-normal" />
+              <input
+                name="transmission"
+                defaultValue={vehicle.transmission}
+                required
+                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+              />
             </label>
             <label className="space-y-1.5 text-sm font-medium">
               Fuel
-              <input name="fuel" defaultValue={vehicle.fuel} required className="h-10 w-full rounded-lg border bg-background px-3 font-normal" />
+              <input
+                name="fuel"
+                defaultValue={vehicle.fuel}
+                required
+                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+              />
             </label>
             <label className="space-y-1.5 text-sm font-medium">
               Color
-              <input name="color" defaultValue={vehicle.color ?? ""} className="h-10 w-full rounded-lg border bg-background px-3 font-normal" />
+              <input
+                name="color"
+                defaultValue={vehicle.color ?? ""}
+                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+              />
             </label>
             <label className="space-y-1.5 text-sm font-medium">
               Body type
-              <input name="bodyType" defaultValue={vehicle.body_type ?? ""} className="h-10 w-full rounded-lg border bg-background px-3 font-normal" />
+              <input
+                name="bodyType"
+                defaultValue={vehicle.body_type ?? ""}
+                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+              />
             </label>
             <label className="space-y-1.5 text-sm font-medium">
               Drive
-              <input name="drive" defaultValue={vehicle.drive ?? ""} className="h-10 w-full rounded-lg border bg-background px-3 font-normal" />
+              <input
+                name="drive"
+                defaultValue={vehicle.drive ?? ""}
+                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+              />
             </label>
             <label className="space-y-1.5 text-sm font-medium sm:col-span-2">
               Chassis number
-              <input name="chassisNumber" defaultValue={vehicle.chassis_number ?? ""} className="h-10 w-full rounded-lg border bg-background px-3 font-normal" />
+              <input
+                name="chassisNumber"
+                defaultValue={vehicle.chassis_number ?? ""}
+                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+              />
             </label>
             <label className="space-y-1.5 text-sm font-medium">
               Selling price (KSh)
@@ -634,83 +700,221 @@ function EditVehicleDialog({
               />
             </label>
           </div>
-          <h3 className="text-sm font-semibold">Financial &amp; pricing data</h3>
+          <h3 className="text-sm font-semibold">
+            Financial &amp; pricing data
+          </h3>
           <div className="grid gap-3 sm:grid-cols-2">
             {[
-              ["cifPurchasePrice", "CIF purchase price (KSh)", vehicle.cif_purchase_price],
-              ["kraImportDuty", "KRA import duty (KSh)", vehicle.kra_import_duty],
-              ["portClearanceFees", "Port clearance fees (KSh)", vehicle.port_clearance_fees],
-              ["flatbedTransport", "Local transport (KSh)", vehicle.flatbed_transport],
-              ["brokerWholesalePrice", "Broker wholesale price (KSh)", vehicle.broker_wholesale_price],
-              ["brokerCommissionRatePercent", "Broker commission (%)", vehicle.broker_commission_rate_percent],
-              ["bookingDepositKsh", "Booking deposit (KSh)", vehicle.booking_deposit_ksh],
+              [
+                "cifPurchasePrice",
+                "CIF purchase price (KSh)",
+                vehicle.cif_purchase_price,
+              ],
+              [
+                "kraImportDuty",
+                "KRA import duty (KSh)",
+                vehicle.kra_import_duty,
+              ],
+              [
+                "portClearanceFees",
+                "Port clearance fees (KSh)",
+                vehicle.port_clearance_fees,
+              ],
+              [
+                "flatbedTransport",
+                "Local transport (KSh)",
+                vehicle.flatbed_transport,
+              ],
+              [
+                "brokerWholesalePrice",
+                "Broker wholesale price (KSh)",
+                vehicle.broker_wholesale_price,
+              ],
+              [
+                "brokerCommissionRatePercent",
+                "Broker commission (%)",
+                vehicle.broker_commission_rate_percent,
+              ],
+              [
+                "bookingDepositKsh",
+                "Booking deposit (KSh)",
+                vehicle.booking_deposit_ksh,
+              ],
             ].map(([name, label, value]) => (
-              <label key={String(name)} className="space-y-1.5 text-sm font-medium">
+              <label
+                key={String(name)}
+                className="space-y-1.5 text-sm font-medium"
+              >
                 {String(label)}
-                <input name={String(name)} type="number" min="0" step="1" defaultValue={String(value)} required className="h-10 w-full rounded-lg border bg-background px-3 font-normal" />
+                <input
+                  name={String(name)}
+                  type="number"
+                  min="0"
+                  step="1"
+                  defaultValue={String(value)}
+                  required
+                  className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+                />
               </label>
             ))}
           </div>
-          <h3 className="text-sm font-semibold">Legal, title &amp; source documentation</h3>
+          <h3 className="text-sm font-semibold">
+            Legal, title &amp; source documentation
+          </h3>
           <div className="grid gap-3 sm:grid-cols-2">
             {[
               ["sourceCountry", "Source country", vehicle.source_country],
-              ["sourceSeller", "Source seller / auction", vehicle.source_seller],
+              [
+                "sourceSeller",
+                "Source seller / auction",
+                vehicle.source_seller,
+              ],
               ["titleStatus", "Title status", vehicle.title_status],
               ["logbookNumber", "Logbook number", vehicle.logbook_number],
-              ["importEntryNumber", "Import entry number", vehicle.import_entry_number],
+              [
+                "importEntryNumber",
+                "Import entry number",
+                vehicle.import_entry_number,
+              ],
             ].map(([name, label, value]) => (
-              <label key={String(name)} className="space-y-1.5 text-sm font-medium">
+              <label
+                key={String(name)}
+                className="space-y-1.5 text-sm font-medium"
+              >
                 {String(label)}
-                <input name={String(name)} defaultValue={String(value ?? "")} className="h-10 w-full rounded-lg border bg-background px-3 font-normal" />
+                <input
+                  name={String(name)}
+                  defaultValue={String(value ?? "")}
+                  className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+                />
               </label>
             ))}
             <label className="space-y-1.5 text-sm font-medium">
               ETA date
-              <input name="etaDate" type="date" defaultValue={vehicle.eta_date ?? ""} className="h-10 w-full rounded-lg border bg-background px-3 font-normal" />
+              <input
+                name="etaDate"
+                type="date"
+                defaultValue={vehicle.eta_date ?? ""}
+                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+              />
             </label>
           </div>
           <h3 className="text-sm font-semibold">Condition &amp; media</h3>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="space-y-1.5 text-sm font-medium">
               Condition grade
-              <input name="conditionGrade" defaultValue={vehicle.condition_grade ?? ""} className="h-10 w-full rounded-lg border bg-background px-3 font-normal" />
+              <input
+                name="conditionGrade"
+                defaultValue={vehicle.condition_grade ?? ""}
+                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+              />
             </label>
             <label className="space-y-1.5 text-sm font-medium">
               Accident history
-              <textarea name="accidentHistory" defaultValue={vehicle.accident_history ?? ""} className="min-h-20 w-full rounded-lg border bg-background px-3 py-2 font-normal" />
+              <textarea
+                name="accidentHistory"
+                defaultValue={vehicle.accident_history ?? ""}
+                className="min-h-20 w-full rounded-lg border bg-background px-3 py-2 font-normal"
+              />
             </label>
             <label className="space-y-1.5 text-sm font-medium">
               Service history
-              <textarea name="serviceHistory" defaultValue={vehicle.service_history ?? ""} className="min-h-20 w-full rounded-lg border bg-background px-3 py-2 font-normal" />
+              <textarea
+                name="serviceHistory"
+                defaultValue={vehicle.service_history ?? ""}
+                className="min-h-20 w-full rounded-lg border bg-background px-3 py-2 font-normal"
+              />
             </label>
             <label className="space-y-1.5 text-sm font-medium">
               Inspection notes
-              <textarea name="inspectionNotes" defaultValue={vehicle.inspection_notes ?? ""} className="min-h-20 w-full rounded-lg border bg-background px-3 py-2 font-normal" />
+              <textarea
+                name="inspectionNotes"
+                defaultValue={vehicle.inspection_notes ?? ""}
+                className="min-h-20 w-full rounded-lg border bg-background px-3 py-2 font-normal"
+              />
             </label>
             <label className="space-y-1.5 text-sm font-medium sm:col-span-2">
               Listing description
-              <textarea name="description" defaultValue={vehicle.description ?? ""} maxLength={2000} className="min-h-20 w-full rounded-lg border bg-background px-3 py-2 font-normal" />
+              <textarea
+                name="description"
+                defaultValue={vehicle.description ?? ""}
+                maxLength={2000}
+                className="min-h-20 w-full rounded-lg border bg-background px-3 py-2 font-normal"
+              />
             </label>
             <div className="space-y-2 text-sm font-medium sm:col-span-2">
               Vehicle photos
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 {images.map((image, index) => (
-                  <div key={`${image}-${index}`} className="relative aspect-[4/3] overflow-hidden rounded-md border">
-                    <img src={image} alt={`Vehicle photo ${index + 1}`} className="h-full w-full object-cover" />
-                    <button type="button" aria-label={`Remove photo ${index + 1}`} onClick={() => setImages((current) => current.filter((_, imageIndex) => imageIndex !== index))} className="absolute right-1 top-1 rounded bg-background/90 px-2 py-1 text-xs">Remove</button>
+                  <div
+                    key={`${image}-${index}`}
+                    className="relative aspect-[4/3] overflow-hidden rounded-md border"
+                  >
+                    <img
+                      src={image}
+                      alt={`Vehicle photo ${index + 1}`}
+                      className="h-full w-full object-cover"
+                    />
+                    <button
+                      type="button"
+                      aria-label={`Remove photo ${index + 1}`}
+                      onClick={() =>
+                        setImages((current) =>
+                          current.filter(
+                            (_, imageIndex) => imageIndex !== index,
+                          ),
+                        )
+                      }
+                      className="absolute right-1 top-1 rounded bg-background/90 px-2 py-1 text-xs"
+                    >
+                      Remove
+                    </button>
                   </div>
                 ))}
               </div>
-              <input type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={(event) => {
-                const selected = Array.from(event.currentTarget.files ?? []);
-                const invalidFile = selected.find((file) => !isVehicleImageContentType(file.type) || file.size > VEHICLE_IMAGE_MAX_BYTES);
-                if (invalidFile) toast.error(`${invalidFile.name} must be JPEG, PNG, or WebP and no larger than 10 MB.`);
-                else if (images.length + imageFiles.length + selected.length > VEHICLE_IMAGE_MAX_COUNT) toast.error("Add up to 12 vehicle images.");
-                else setImageFiles((current) => [...current, ...selected]);
-                event.currentTarget.value = "";
-              }} className="block w-full rounded-lg border bg-background px-3 py-2 font-normal" />
-              {imageFiles.map((file, index) => <div key={`${file.name}-${file.lastModified}`} className="flex items-center justify-between text-xs"><span>{file.name}</span><button type="button" onClick={() => setImageFiles((current) => current.filter((_, fileIndex) => fileIndex !== index))}>Remove</button></div>)}
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                multiple
+                onChange={(event) => {
+                  const selected = Array.from(event.currentTarget.files ?? []);
+                  const invalidFile = selected.find(
+                    (file) =>
+                      !isVehicleImageContentType(file.type) ||
+                      file.size > VEHICLE_IMAGE_MAX_BYTES,
+                  );
+                  if (invalidFile)
+                    toast.error(
+                      `${invalidFile.name} must be JPEG, PNG, or WebP and no larger than 10 MB.`,
+                    );
+                  else if (
+                    images.length + imageFiles.length + selected.length >
+                    VEHICLE_IMAGE_MAX_COUNT
+                  )
+                    toast.error("Add up to 12 vehicle images.");
+                  else setImageFiles((current) => [...current, ...selected]);
+                  event.currentTarget.value = "";
+                }}
+                className="block w-full rounded-lg border bg-background px-3 py-2 font-normal"
+              />
+              {imageFiles.map((file, index) => (
+                <div
+                  key={`${file.name}-${file.lastModified}`}
+                  className="flex items-center justify-between text-xs"
+                >
+                  <span>{file.name}</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setImageFiles((current) =>
+                        current.filter((_, fileIndex) => fileIndex !== index),
+                      )
+                    }
+                  >
+                    Remove
+                  </button>
+                </div>
+              ))}
             </div>
           </div>
           <h3 className="text-sm font-semibold">Inventory status</h3>
@@ -1088,7 +1292,9 @@ function StaffTable({
     } catch (error) {
       console.error("Could not reset the staff password", error);
       toast.error(
-        error instanceof Error ? error.message : "Could not reset the password.",
+        error instanceof Error
+          ? error.message
+          : "Could not reset the password.",
       );
     } finally {
       setResetting(false);
@@ -1149,6 +1355,7 @@ function StaffTable({
               required
               className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
             >
+              <option value="YARD_MANAGER">Yard manager</option>
               <option value="SALESPERSON">Salesperson</option>
               <option value="BROKER">Broker</option>
             </select>
@@ -1244,14 +1451,14 @@ function StaffTable({
                           Reset password
                         </button>
                       )}
-                    <button
-                      type="button"
-                      disabled={owner || inactive}
-                      onClick={() => onDeactivateLiveWorker(staff.id)}
-                      className="rounded-lg bg-red-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-40"
-                    >
-                      {inactive ? "Deactivated" : "Deactivate Account"}
-                    </button>
+                      <button
+                        type="button"
+                        disabled={owner || inactive}
+                        onClick={() => onDeactivateLiveWorker(staff.id)}
+                        className="rounded-lg bg-red-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        {inactive ? "Deactivated" : "Deactivate Account"}
+                      </button>
                     </div>
                   </td>
                 </tr>
@@ -1293,9 +1500,9 @@ function StaffTable({
           <DialogHeader>
             <DialogTitle>Reset password for {resetTarget?.name}</DialogTitle>
             <DialogDescription>
-              Passwords are stored encrypted, so they can&apos;t be viewed. Set a
-              new temporary password and share it privately; they&apos;ll be asked
-              to choose their own on next sign-in.
+              Passwords are stored encrypted, so they can&apos;t be viewed. Set
+              a new temporary password and share it privately; they&apos;ll be
+              asked to choose their own on next sign-in.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={submitReset} className="space-y-3">
@@ -1384,7 +1591,8 @@ function CostingDialog({
           sourceSeller: String(form.get("sourceSeller") || "") || null,
           titleStatus: String(form.get("titleStatus") || "") || null,
           logbookNumber: String(form.get("logbookNumber") || "") || null,
-          importEntryNumber: String(form.get("importEntryNumber") || "") || null,
+          importEntryNumber:
+            String(form.get("importEntryNumber") || "") || null,
           conditionGrade: String(form.get("conditionGrade") || "") || null,
           accidentHistory: String(form.get("accidentHistory") || "") || null,
           serviceHistory: String(form.get("serviceHistory") || "") || null,
@@ -1439,7 +1647,8 @@ function CostingDialog({
     const selected = Array.from(files);
     const invalidFile = selected.find(
       (file) =>
-        !isVehicleImageContentType(file.type) || file.size > VEHICLE_IMAGE_MAX_BYTES,
+        !isVehicleImageContentType(file.type) ||
+        file.size > VEHICLE_IMAGE_MAX_BYTES,
     );
     if (invalidFile) {
       toast.error(
@@ -1472,7 +1681,9 @@ function CostingDialog({
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="space-y-5">
-          <h3 className="text-sm font-semibold">Basic vehicle identification &amp; specs</h3>
+          <h3 className="text-sm font-semibold">
+            Basic vehicle identification &amp; specs
+          </h3>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="space-y-1 text-sm font-medium">
               Brand
@@ -1503,31 +1714,62 @@ function CostingDialog({
             </label>
             <label className="space-y-1 text-sm font-medium">
               Mileage (km)
-              <input name="mileageKm" type="number" min="0" defaultValue="0" required className="h-10 w-full rounded-lg border bg-background px-3 font-normal" />
+              <input
+                name="mileageKm"
+                type="number"
+                min="0"
+                defaultValue="0"
+                required
+                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+              />
             </label>
             <label className="space-y-1 text-sm font-medium">
               Engine (cc)
-              <input name="engineCc" type="number" min="1" className="h-10 w-full rounded-lg border bg-background px-3 font-normal" />
+              <input
+                name="engineCc"
+                type="number"
+                min="1"
+                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+              />
             </label>
             <label className="space-y-1 text-sm font-medium">
               Transmission
-              <input name="transmission" defaultValue="Automatic" required className="h-10 w-full rounded-lg border bg-background px-3 font-normal" />
+              <input
+                name="transmission"
+                defaultValue="Automatic"
+                required
+                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+              />
             </label>
             <label className="space-y-1 text-sm font-medium">
               Fuel
-              <input name="fuel" defaultValue="Petrol" required className="h-10 w-full rounded-lg border bg-background px-3 font-normal" />
+              <input
+                name="fuel"
+                defaultValue="Petrol"
+                required
+                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+              />
             </label>
             <label className="space-y-1 text-sm font-medium">
               Color
-              <input name="color" className="h-10 w-full rounded-lg border bg-background px-3 font-normal" />
+              <input
+                name="color"
+                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+              />
             </label>
             <label className="space-y-1 text-sm font-medium">
               Body type
-              <input name="bodyType" className="h-10 w-full rounded-lg border bg-background px-3 font-normal" />
+              <input
+                name="bodyType"
+                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+              />
             </label>
             <label className="space-y-1 text-sm font-medium">
               Drive
-              <input name="drive" className="h-10 w-full rounded-lg border bg-background px-3 font-normal" />
+              <input
+                name="drive"
+                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+              />
             </label>
             <label className="space-y-1 text-sm font-medium">
               Selling price (KSh)
@@ -1548,9 +1790,15 @@ function CostingDialog({
             </label>
             <label className="space-y-1 text-sm font-medium">
               ETA date
-              <input name="etaDate" type="date" className="h-10 w-full rounded-lg border bg-background px-3 font-normal" />
+              <input
+                name="etaDate"
+                type="date"
+                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+              />
             </label>
-            <h3 className="text-sm font-semibold sm:col-span-2">Legal, title &amp; source documentation</h3>
+            <h3 className="text-sm font-semibold sm:col-span-2">
+              Legal, title &amp; source documentation
+            </h3>
             {[
               ["sourceCountry", "Source country"],
               ["sourceSeller", "Source seller / auction"],
@@ -1560,29 +1808,50 @@ function CostingDialog({
             ].map(([name, label]) => (
               <label key={name} className="space-y-1 text-sm font-medium">
                 {label}
-                <input name={name} className="h-10 w-full rounded-lg border bg-background px-3 font-normal" />
+                <input
+                  name={name}
+                  className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+                />
               </label>
             ))}
-            <h3 className="text-sm font-semibold sm:col-span-2">Condition &amp; media</h3>
+            <h3 className="text-sm font-semibold sm:col-span-2">
+              Condition &amp; media
+            </h3>
             <label className="space-y-1 text-sm font-medium">
               Condition grade
-              <input name="conditionGrade" className="h-10 w-full rounded-lg border bg-background px-3 font-normal" />
+              <input
+                name="conditionGrade"
+                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+              />
             </label>
             <label className="space-y-1 text-sm font-medium">
               Accident history
-              <textarea name="accidentHistory" className="min-h-20 w-full rounded-lg border bg-background px-3 py-2 font-normal" />
+              <textarea
+                name="accidentHistory"
+                className="min-h-20 w-full rounded-lg border bg-background px-3 py-2 font-normal"
+              />
             </label>
             <label className="space-y-1 text-sm font-medium">
               Service history
-              <textarea name="serviceHistory" className="min-h-20 w-full rounded-lg border bg-background px-3 py-2 font-normal" />
+              <textarea
+                name="serviceHistory"
+                className="min-h-20 w-full rounded-lg border bg-background px-3 py-2 font-normal"
+              />
             </label>
             <label className="space-y-1 text-sm font-medium">
               Inspection notes
-              <textarea name="inspectionNotes" className="min-h-20 w-full rounded-lg border bg-background px-3 py-2 font-normal" />
+              <textarea
+                name="inspectionNotes"
+                className="min-h-20 w-full rounded-lg border bg-background px-3 py-2 font-normal"
+              />
             </label>
             <label className="space-y-1 text-sm font-medium sm:col-span-2">
               Listing description
-              <textarea name="description" maxLength={2000} className="min-h-20 w-full rounded-lg border bg-background px-3 py-2 font-normal" />
+              <textarea
+                name="description"
+                maxLength={2000}
+                className="min-h-20 w-full rounded-lg border bg-background px-3 py-2 font-normal"
+              />
             </label>
             <label className="space-y-1 text-sm font-medium sm:col-span-2">
               Vehicle images
@@ -1630,7 +1899,15 @@ function CostingDialog({
               <label key={key} className="space-y-1 text-sm font-medium">
                 {label}
                 <input
-                  name={key === "cif" ? "cifPurchasePrice" : key === "duty" ? "kraImportDuty" : key === "port" ? "portClearanceFees" : "flatbedTransport"}
+                  name={
+                    key === "cif"
+                      ? "cifPurchasePrice"
+                      : key === "duty"
+                        ? "kraImportDuty"
+                        : key === "port"
+                          ? "portClearanceFees"
+                          : "flatbedTransport"
+                  }
                   type="number"
                   min="0"
                   value={costs[key] || ""}
@@ -1640,7 +1917,9 @@ function CostingDialog({
               </label>
             ))}
           </div>
-          <h3 className="text-sm font-semibold">Financial &amp; pricing data</h3>
+          <h3 className="text-sm font-semibold">
+            Financial &amp; pricing data
+          </h3>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="space-y-1 text-sm font-medium">
               Broker wholesale price (KSh)
@@ -1688,7 +1967,14 @@ function CostingDialog({
           </div>
           <label className="block space-y-1 text-sm font-medium">
             Booking deposit (KSh)
-            <input name="bookingDepositKsh" type="number" min="0" defaultValue="100000" required className="h-10 w-full rounded-lg border bg-background px-3 font-normal" />
+            <input
+              name="bookingDepositKsh"
+              type="number"
+              min="0"
+              defaultValue="100000"
+              required
+              className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+            />
           </label>
           <button
             type="submit"

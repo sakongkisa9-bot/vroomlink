@@ -3,7 +3,10 @@ import { getRequest } from "@tanstack/react-start/server";
 import type { TransactionSql } from "postgres";
 import { z } from "zod";
 import { requireRailwaySystemActiveMiddleware } from "@/integrations/railway-middleware";
-import { requireRailwayAuth, requireRailwayAuthAllowingTemporaryPassword } from "@/integrations/railway-auth-middleware";
+import {
+  requireRailwayAuth,
+  requireRailwayAuthAllowingTemporaryPassword,
+} from "@/integrations/railway-auth-middleware";
 import { getRailwayAuth } from "@/integrations/railway-auth.server";
 import { getRailwayClient, withRailwayTransaction } from "./railway.server";
 
@@ -189,7 +192,12 @@ async function loadLoginStatuses(
 
   const sql = getRailwayClient();
   const rows = await sql<
-    { id: string; must_change: boolean; has_google: boolean; has_password: boolean }[]
+    {
+      id: string;
+      must_change: boolean;
+      has_google: boolean;
+      has_password: boolean;
+    }[]
   >`
     select u.id::text as id, u."mustChangePassword" as must_change,
       exists (select 1 from account a where a."userId" = u.id and a."providerId" = 'google') as has_google,
@@ -297,9 +305,7 @@ async function resolveCurrentDealerId(
     limit 1
   `;
   if (!membership)
-    throw new Error(
-      "No active yard worker account is linked to this sign-in.",
-    );
+    throw new Error("No active yard worker account is linked to this sign-in.");
   return membership.dealer_id;
 }
 
@@ -315,13 +321,13 @@ export const createCarWithImportCosts = createServerFn({ method: "POST" })
         transaction,
         actor.userId,
         data.dealerId,
-        ["OWNER", "YARD_MANAGER", "SALESPERSON"],
+        ["OWNER", "YARD_MANAGER"],
       );
       const worker = await assertDealerWorker(
         transaction,
         dealerId,
         actor.userId,
-        ["OWNER", "YARD_MANAGER", "SALESPERSON"],
+        ["OWNER", "YARD_MANAGER"],
       );
       const [dealer] = await transaction<{ active: boolean }[]>`
         select is_active and subscription_status = 'ACTIVE'
@@ -404,7 +410,6 @@ export const updateDealerCar = createServerFn({ method: "POST" })
       await assertDealerWorker(transaction, dealerId, actor.userId, [
         "OWNER",
         "YARD_MANAGER",
-        "SALESPERSON",
       ]);
 
       const [car] = await transaction<{ id: string }[]>`
@@ -488,7 +493,6 @@ export const deleteVehicleImageUploads = createServerFn({ method: "POST" })
       await assertDealerWorker(transaction, dealerId, actor.userId, [
         "OWNER",
         "YARD_MANAGER",
-        "SALESPERSON",
       ]);
 
       const removed = await transaction<{ id: string }[]>`
@@ -771,7 +775,7 @@ const createDealerWorkerSchema = z.object({
   dealerId: uuid,
   fullName: z.string().trim().min(2).max(160),
   email: z.string().trim().email().max(254),
-  workspaceRole: z.enum(["SALESPERSON", "BROKER"]),
+  workspaceRole: z.enum(["YARD_MANAGER", "SALESPERSON", "BROKER"]),
   temporaryPassword: temporaryPassword.nullable().optional(),
 });
 
@@ -910,7 +914,9 @@ export const recordSubscriptionPayment = createServerFn({ method: "POST" })
 
 const dealerDashboardSchema = z.object({
   dealerId: uuid.optional(),
-  workspaceRole: z.enum(["OWNER", "SALESPERSON"]).default("OWNER"),
+  workspaceRole: z
+    .enum(["OWNER", "YARD_MANAGER", "SALESPERSON"])
+    .default("OWNER"),
 });
 
 export const getDealerDashboard = createServerFn({ method: "GET" })
@@ -1086,8 +1092,8 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
         staff: staff.map(({ auth_user_id, ...member }) => ({
           ...member,
           login_status: loginStatuses
-            ? ((auth_user_id && loginStatuses.get(auth_user_id)) ||
-              "NOT_SIGNED_IN")
+            ? (auth_user_id && loginStatuses.get(auth_user_id)) ||
+              "NOT_SIGNED_IN"
             : null,
         })),
         logs: [...logs],
@@ -1128,9 +1134,12 @@ export const changeTemporaryPassword = createServerFn({ method: "POST" })
     if (!context.mustChangePassword)
       throw new Error("Your password does not need to be replaced.");
     if (data.newPassword === data.currentPassword)
-      throw new Error("Choose a new password that differs from the temporary one.");
+      throw new Error(
+        "Choose a new password that differs from the temporary one.",
+      );
     const request = getRequest();
-    if (!request) throw new Error("Unauthorized: request context is unavailable.");
+    if (!request)
+      throw new Error("Unauthorized: request context is unavailable.");
 
     // Throws when the temporary password is wrong, so the flag below is never cleared without a real change.
     await getRailwayAuth().api.changePassword({
@@ -1161,9 +1170,16 @@ export const resetWorkerPassword = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const actor = principal(context);
     const target = await withRailwayTransaction(actor, async (transaction) => {
-      await assertDealerWorker(transaction, data.dealerId, actor.userId, ["OWNER"]);
+      await assertDealerWorker(transaction, data.dealerId, actor.userId, [
+        "OWNER",
+      ]);
       const [worker] = await transaction<
-        { auth_user_id: string | null; workspace_role: WorkspaceRole; email: string; full_name: string }[]
+        {
+          auth_user_id: string | null;
+          workspace_role: WorkspaceRole;
+          email: string;
+          full_name: string;
+        }[]
       >`
         select auth_user_id, workspace_role, email, full_name from workers
         where id = ${data.workerId} and dealer_id = ${data.dealerId} and is_active
@@ -1188,10 +1204,13 @@ export const resetWorkerPassword = createServerFn({ method: "POST" })
         throw new Error(
           "This email already has an account. The worker should sign in with Google, or use the account menu to set a password.",
         );
-      await withRailwayTransaction(actor, (transaction) => transaction`
+      await withRailwayTransaction(
+        actor,
+        (transaction) => transaction`
         update workers set auth_user_id = ${userId}
         where id = ${data.workerId} and dealer_id = ${data.dealerId}
-      `);
+      `,
+      );
       return { reset: true };
     }
 
@@ -1235,7 +1254,8 @@ export const setAccountPassword = createServerFn({ method: "POST" })
     if (!context.emailVerified)
       throw new Error("Sign in with Google before adding a password.");
     const request = getRequest();
-    if (!request) throw new Error("Unauthorized: request context is unavailable.");
+    if (!request)
+      throw new Error("Unauthorized: request context is unavailable.");
     const { setPassword } = getRailwayAuth().api;
     if (!setPassword) throw new Error("Password setup is unavailable.");
     await setPassword({

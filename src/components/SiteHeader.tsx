@@ -56,6 +56,9 @@ export function SiteHeader({
                 <Link to="/broker">Broker Dashboard</Link>
               </DropdownMenuItem>
               <DropdownMenuItem asChild>
+                <Link to="/manager">Yard Manager Workspace</Link>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild>
                 <Link to="/salesperson">Salesperson Workspace</Link>
               </DropdownMenuItem>
               <DropdownMenuItem asChild>

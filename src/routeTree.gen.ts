@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as BrokerRouteImport } from './routes/broker'
 import { Route as DealerRouteImport } from './routes/dealer'
 import { Route as DeveloperRouteImport } from './routes/developer'
+import { Route as ManagerRouteImport } from './routes/manager'
 import { Route as SalespersonRouteImport } from './routes/salesperson'
 import { Route as ApiVehicleImagesRouteImport } from './routes/api.vehicle-images'
 import { Route as CarsIdRouteImport } from './routes/cars.$id'
@@ -38,6 +39,11 @@ const DealerRoute = DealerRouteImport.update({
 const DeveloperRoute = DeveloperRouteImport.update({
   id: '/developer',
   path: '/developer',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ManagerRoute = ManagerRouteImport.update({
+  id: '/manager',
+  path: '/manager',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SalespersonRoute = SalespersonRouteImport.update({
@@ -76,6 +82,7 @@ export interface FileRoutesByFullPath {
   '/broker': typeof BrokerRoute
   '/dealer': typeof DealerRoute
   '/developer': typeof DeveloperRoute
+  '/manager': typeof ManagerRoute
   '/salesperson': typeof SalespersonRoute
   '/api/vehicle-images': typeof ApiVehicleImagesRouteWithChildren
   '/cars/$id': typeof CarsIdRoute
@@ -88,6 +95,7 @@ export interface FileRoutesByTo {
   '/broker': typeof BrokerRoute
   '/dealer': typeof DealerRoute
   '/developer': typeof DeveloperRoute
+  '/manager': typeof ManagerRoute
   '/salesperson': typeof SalespersonRoute
   '/api/vehicle-images': typeof ApiVehicleImagesRouteWithChildren
   '/cars/$id': typeof CarsIdRoute
@@ -101,6 +109,7 @@ export interface FileRoutesById {
   '/broker': typeof BrokerRoute
   '/dealer': typeof DealerRoute
   '/developer': typeof DeveloperRoute
+  '/manager': typeof ManagerRoute
   '/salesperson': typeof SalespersonRoute
   '/api/vehicle-images': typeof ApiVehicleImagesRouteWithChildren
   '/cars/$id': typeof CarsIdRoute
@@ -115,6 +124,7 @@ export interface FileRouteTypes {
     | '/broker'
     | '/dealer'
     | '/developer'
+    | '/manager'
     | '/salesperson'
     | '/api/vehicle-images'
     | '/cars/$id'
@@ -127,6 +137,7 @@ export interface FileRouteTypes {
     | '/broker'
     | '/dealer'
     | '/developer'
+    | '/manager'
     | '/salesperson'
     | '/api/vehicle-images'
     | '/cars/$id'
@@ -139,6 +150,7 @@ export interface FileRouteTypes {
     | '/broker'
     | '/dealer'
     | '/developer'
+    | '/manager'
     | '/salesperson'
     | '/api/vehicle-images'
     | '/cars/$id'
@@ -152,6 +164,7 @@ export interface RootRouteChildren {
   BrokerRoute: typeof BrokerRoute
   DealerRoute: typeof DealerRoute
   DeveloperRoute: typeof DeveloperRoute
+  ManagerRoute: typeof ManagerRoute
   SalespersonRoute: typeof SalespersonRoute
   ApiVehicleImagesRoute: typeof ApiVehicleImagesRouteWithChildren
   CarsIdRoute: typeof CarsIdRoute
@@ -187,6 +200,13 @@ declare module '@tanstack/react-router' {
       path: '/developer'
       fullPath: '/developer'
       preLoaderRoute: typeof DeveloperRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/manager': {
+      id: '/manager'
+      path: '/manager'
+      fullPath: '/manager'
+      preLoaderRoute: typeof ManagerRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/salesperson': {
@@ -250,6 +270,7 @@ const rootRouteChildren: RootRouteChildren = {
   BrokerRoute: BrokerRoute,
   DealerRoute: DealerRoute,
   DeveloperRoute: DeveloperRoute,
+  ManagerRoute: ManagerRoute,
   SalespersonRoute: SalespersonRoute,
   ApiVehicleImagesRoute: ApiVehicleImagesRouteWithChildren,
   CarsIdRoute: CarsIdRoute,
