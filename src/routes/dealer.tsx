@@ -314,12 +314,7 @@ export function DealerWorkspace({
             </button>
           </div>
           {expectedRole === "OWNER" && section === "overview" ? (
-            <OwnerOverview
-              liveCars={liveDashboard?.cars ?? null}
-              liveLogs={liveDashboard?.logs ?? null}
-              loading={loadingDashboard}
-              onLoadLiveData={() => void loadOwnerDashboard()}
-            />
+            <OwnerOverview liveCars={liveDashboard?.cars ?? null} />
           ) : expectedRole === "OWNER" && section === "staff" ? (
             <StaffTable
               liveStaff={liveDashboard?.staff ?? null}
@@ -1111,14 +1106,8 @@ function SalesManagement({
 
 function OwnerOverview({
   liveCars,
-  liveLogs,
-  loading,
-  onLoadLiveData,
 }: {
   liveCars: Awaited<ReturnType<typeof getDealerDashboard>>["cars"] | null;
-  liveLogs: Awaited<ReturnType<typeof getDealerDashboard>>["logs"] | null;
-  loading: boolean;
-  onLoadLiveData: () => void;
 }) {
   const inventoryValue =
     liveCars?.reduce((total, car) => total + Number(car.selling_price), 0) ?? 0;
@@ -1142,16 +1131,9 @@ function OwnerOverview({
           value={liveCars ? String(liveCars.length) : "—"}
           detail="Load live data to view"
         />
-        <MetricCard
-          label="Audit entries shown"
-          value={liveLogs ? String(liveLogs.length) : "—"}
-          detail={
-            liveLogs ? "Live immutable records" : "Load live data to view"
-          }
-        />
       </section>
 
-      <section className="grid gap-6 xl:grid-cols-[1.2fr_1fr]">
+      <section>
         <div className="rounded-2xl border bg-card p-5 shadow-sm">
           <h2 className="text-lg font-semibold">Fleet pipeline</h2>
           <p className="mt-1 text-sm text-muted-foreground">
@@ -1178,70 +1160,8 @@ function OwnerOverview({
             })}
           </div>
         </div>
-
-        <AuditTable
-          logs={liveLogs}
-          loading={loading}
-          onLoadLiveData={onLoadLiveData}
-        />
       </section>
     </div>
-  );
-}
-
-function AuditTable({
-  logs,
-  loading,
-  onLoadLiveData,
-}: {
-  logs: Awaited<ReturnType<typeof getDealerDashboard>>["logs"] | null;
-  loading: boolean;
-  onLoadLiveData: () => void;
-}) {
-  return (
-    <section className="rounded-2xl border bg-card p-5 shadow-sm">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold">System Audit Logs</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {logs ? "Live immutable audit records" : "Live records not loaded"}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={onLoadLiveData}
-          disabled={loading}
-          className="shrink-0 rounded-lg border px-3 py-2 text-xs font-semibold disabled:opacity-50"
-        >
-          {loading ? "Loading…" : logs ? "Refresh" : "Load live"}
-        </button>
-      </div>
-      <div className="mt-4 space-y-3">
-        {logs ? (
-          logs.map((log) => (
-            <article key={log.id} className="rounded-xl border p-3">
-              <div className="flex flex-wrap justify-between gap-1 text-xs text-muted-foreground">
-                <span>{new Date(log.timestamp).toLocaleString("en-KE")}</span>
-                <span>{log.worker_email}</span>
-              </div>
-              <p className="mt-2 text-sm font-medium">{log.action_performed}</p>
-              <p className="mt-1 font-mono text-xs text-muted-foreground">
-                Record: {log.record_id}
-              </p>
-            </article>
-          ))
-        ) : (
-          <p className="py-3 text-sm text-muted-foreground">
-            Load live audit records to view this yard's activity.
-          </p>
-        )}
-        {logs?.length === 0 && (
-          <p className="py-3 text-sm text-muted-foreground">
-            No audit entries recorded for this yard.
-          </p>
-        )}
-      </div>
-    </section>
   );
 }
 

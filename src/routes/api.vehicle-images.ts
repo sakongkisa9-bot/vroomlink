@@ -20,8 +20,18 @@ function matchesImageSignature(type: string, bytes: Uint8Array): boolean {
   return text(0, 4) === "RIFF" && text(8, 12) === "WEBP";
 }
 
+// Behind Railway's proxy request.url is the internal http origin, so the configured public origin must also be accepted.
+function isSameSiteUpload(request: Request): boolean {
+  const origin = request.headers.get("origin");
+  if (!origin) return false;
+  const allowed = new Set([new URL(request.url).origin]);
+  const configured = process.env["BETTER_AUTH_URL"];
+  if (configured) allowed.add(new URL(configured).origin);
+  return allowed.has(origin);
+}
+
 async function uploadImages({ request }: { request: Request }) {
-  if (request.headers.get("origin") !== new URL(request.url).origin)
+  if (!isSameSiteUpload(request))
     return json({ error: "Cross-site uploads are not allowed." }, 403);
 
   const session = await getRailwayAuth().api.getSession({ headers: request.headers });

@@ -1033,22 +1033,6 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
       order by created_at asc
     `;
 
-      const logs = await transaction<
-        {
-          id: string;
-          worker_email: string;
-          action_performed: string;
-          record_id: string;
-          timestamp: string;
-        }[]
-      >`
-      select id, worker_email, action_performed, record_id, "timestamp"::text
-      from system_logs
-      where dealer_id = ${dealerId}
-      order by "timestamp" desc
-      limit 50
-    `;
-
       const sales = await transaction<
         {
           id: string;
@@ -1096,7 +1080,6 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
               "NOT_SIGNED_IN"
             : null,
         })),
-        logs: [...logs],
         sales: [...sales],
       };
     });
