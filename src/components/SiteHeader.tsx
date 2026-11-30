@@ -1,23 +1,99 @@
+import { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { ChevronDown, Search } from "lucide-react";
+import { useServerFn } from "@tanstack/react-start";
+import { Search } from "lucide-react";
+import { toast } from "sonner";
 import { InstallAppButton } from "@/components/InstallAppButton";
 import { PortalAuthControl } from "@/components/PortalAuthControl";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { authClient } from "@/integrations/auth-client";
+import { resolveAuthenticatedPortalAccess } from "@/lib/railway-admin.functions";
+
+type WorkspaceDestination =
+  | { kind: "developer" }
+  | {
+      kind: "yard";
+      slug: string;
+      role: "owner" | "manager" | "sales" | "broker";
+    };
+
+const workspaceRoleRoutes = {
+  OWNER: "owner",
+  YARD_MANAGER: "manager",
+  SALESPERSON: "sales",
+  BROKER: "broker",
+} as const;
 
 export function SiteHeader({
   q,
   onSearch,
+  preferredYardSlug,
 }: {
   q?: string | undefined;
   onSearch?: (q: string) => void;
+  preferredYardSlug?: string | undefined;
 }) {
+  const { data: session } = authClient.useSession();
+  const resolveAccess = useServerFn(resolveAuthenticatedPortalAccess);
+  const [workspace, setWorkspace] = useState<WorkspaceDestination | null>(null);
+
+  useEffect(() => {
+    if (!session) {
+      setWorkspace(null);
+      return;
+    }
+
+    setWorkspace(null);
+    let active = true;
+    resolveAccess()
+      .then((access) => {
+        if (!active) return;
+        const preferredYard = preferredYardSlug
+          ? access.yards.find((item) => item.slug === preferredYardSlug)
+          : undefined;
+        if (preferredYard) {
+          setWorkspace({
+            kind: "yard",
+            slug: preferredYard.slug,
+            role: workspaceRoleRoutes[preferredYard.role],
+          });
+          return;
+        }
+
+        if (access.isDeveloper) {
+          setWorkspace({ kind: "developer" });
+          return;
+        }
+
+        const yard = (
+          ["OWNER", "YARD_MANAGER", "SALESPERSON", "BROKER"] as const
+        )
+          .map((role) => access.yards.find((item) => item.role === role))
+          .find((item) => item !== undefined);
+        setWorkspace(
+          yard
+            ? {
+                kind: "yard",
+                slug: yard.slug,
+                role: workspaceRoleRoutes[yard.role],
+              }
+            : null,
+        );
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        console.error("Could not resolve workspace access", error);
+        toast.error(
+          error instanceof Error
+            ? error.message
+            : "Could not load your workspace.",
+        );
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [preferredYardSlug, resolveAccess, session]);
+
   return (
     <header className="sticky top-0 z-40 border-b bg-background/90 backdrop-blur">
       <div className="mx-auto flex min-h-16 max-w-7xl flex-wrap items-center gap-2 px-4 py-2 sm:h-16 sm:flex-nowrap sm:gap-4 sm:py-0">
@@ -41,34 +117,23 @@ export function SiteHeader({
         )}
         <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-4">
           <InstallAppButton />
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              aria-label="Portal Access"
-              className="inline-flex h-10 shrink-0 items-center gap-2 rounded-full border bg-card px-3 text-sm font-semibold shadow-sm outline-none transition hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring sm:px-4"
+          {workspace?.kind === "developer" && (
+            <Link
+              to="/developer"
+              className="inline-flex h-10 shrink-0 items-center rounded-full border bg-card px-3 text-sm font-semibold shadow-sm outline-none transition hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring sm:px-4"
             >
-              <span className="hidden sm:inline">Portal Access</span>
-              <ChevronDown className="h-4 w-4 text-muted-foreground" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-56">
-              <DropdownMenuLabel>VroomLink Portals</DropdownMenuLabel>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem asChild>
-                <Link to="/broker">Broker Dashboard</Link>
-              </DropdownMenuItem>
-              <DropdownMenuItem asChild>
-                <Link to="/manager">Yard Manager Workspace</Link>
-              </DropdownMenuItem>
-              <DropdownMenuItem asChild>
-                <Link to="/salesperson">Salesperson Workspace</Link>
-              </DropdownMenuItem>
-              <DropdownMenuItem asChild>
-                <Link to="/dealer">Owner Workspace</Link>
-              </DropdownMenuItem>
-              <DropdownMenuItem asChild>
-                <Link to="/developer">Developer Admin Panel</Link>
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+              My Workspace
+            </Link>
+          )}
+          {workspace?.kind === "yard" && (
+            <Link
+              to="/y/$slug/$role"
+              params={{ slug: workspace.slug, role: workspace.role }}
+              className="inline-flex h-10 shrink-0 items-center rounded-full border bg-card px-3 text-sm font-semibold shadow-sm outline-none transition hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring sm:px-4"
+            >
+              My Workspace
+            </Link>
+          )}
           <PortalAuthControl />
         </div>
       </div>

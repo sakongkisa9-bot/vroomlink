@@ -2,6 +2,7 @@ import {
   createFileRoute,
   Link,
   notFound,
+  redirect,
   useNavigate,
 } from "@tanstack/react-router";
 import { useMemo } from "react";
@@ -24,12 +25,12 @@ const searchSchema = z.object({
 
 export const Route = createFileRoute("/yard/$slug")({
   validateSearch: searchSchema,
-  loader: async ({ params }) => {
-    const marketplace = await getPublicYardMarketplace({
-      data: { slug: params.slug },
+  loader: async ({ params, location }) => {
+    throw redirect({
+      to: "/y/$slug",
+      params: { slug: params.slug },
+      search: location.search as Record<string, unknown>,
     });
-    if (!marketplace.yard) throw notFound();
-    return { yard: marketplace.yard, vehicles: marketplace.vehicles };
   },
   head: ({ loaderData }) => ({
     meta: loaderData
@@ -218,7 +219,7 @@ function YardMarketplace() {
                       yard: slug,
                       ...(search.ref ? { ref: search.ref } : {}),
                     }}
-                    className="group overflow-hidden rounded-2xl border bg-card transition hover:-translate-y-0.5 hover:shadow-lg"
+                    className="group vroom-card overflow-hidden"
                   >
                     <div className="relative aspect-[16/10] overflow-hidden bg-muted">
                       <img
@@ -229,10 +230,15 @@ function YardMarketplace() {
                         height={832}
                         className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
                       />
-                      <StatusBadge
-                        status={vehicle.status}
-                        className="absolute left-3 top-3"
-                      />
+                      <div className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-3 bg-gradient-to-t from-[#090d16]/90 via-[#090d16]/45 to-transparent px-4 pb-4 pt-12">
+                        <p className="text-lg font-bold tabular-nums text-white">
+                          {formatKsh(vehicle.price_ksh)}
+                        </p>
+                        <StatusBadge
+                          status={vehicle.status}
+                          available={vehicle.is_available}
+                        />
+                      </div>
                     </div>
                     <div className="space-y-1 p-4">
                       <h3 className="font-semibold">
@@ -241,9 +247,6 @@ function YardMarketplace() {
                       <p className="text-xs text-muted-foreground">
                         {vehicle.mileage_km.toLocaleString()} km ·{" "}
                         {vehicle.fuel} · {vehicle.transmission}
-                      </p>
-                      <p className="pt-2 text-lg font-bold text-primary">
-                        {formatKsh(vehicle.price_ksh)}
                       </p>
                     </div>
                   </Link>

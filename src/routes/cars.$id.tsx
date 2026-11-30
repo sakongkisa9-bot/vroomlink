@@ -14,7 +14,7 @@ import {
   createBookingDeposit,
   getPublicVehicle,
 } from "@/lib/catalog.functions";
-import { formatKsh, STATUS_LABEL } from "@/lib/format";
+import { formatKsh } from "@/lib/format";
 import { SiteHeader } from "@/components/SiteHeader";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
@@ -110,7 +110,7 @@ function CarDetails() {
     ["Drive", v.drive ?? "—"],
     ["Body", v.body_type ?? "—"],
     ["Colour", v.color ?? "—"],
-    ["Status", STATUS_LABEL[v.status]],
+    ["Status", v.status],
     [
       "ETA",
       v.eta_date
@@ -127,7 +127,7 @@ function CarDetails() {
       <div className="mx-auto max-w-7xl px-4 py-6">
         {v.yard?.slug ? (
           <Link
-            to="/yard/$slug"
+            to="/y/$slug"
             params={{ slug: v.yard.slug }}
             search={ref ? { ref } : {}}
             className="mb-4 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
@@ -154,6 +154,7 @@ function CarDetails() {
               />
               <StatusBadge
                 status={v.status}
+                available={v.is_available}
                 className="absolute left-4 top-4"
               />
               {imgs.length > 1 && (
@@ -244,6 +245,16 @@ function CarDetails() {
               <p className="text-sm leading-relaxed text-muted-foreground">
                 {v.description}
               </p>
+            )}
+            {v.video_url && (
+              <a
+                href={v.video_url}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex min-h-11 items-center justify-center rounded-xl border px-4 text-sm font-semibold text-primary hover:bg-muted"
+              >
+                Watch vehicle video
+              </a>
             )}
           </div>
         </div>

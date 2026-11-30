@@ -27,9 +27,8 @@ export function applyFilters(
     if (filters.model && vehicle.model !== filters.model) return false;
     if (filters.min != null && vehicle.price_ksh < filters.min) return false;
     if (filters.max != null && vehicle.price_ksh > filters.max) return false;
-    if (filters.loc === "yard" && vehicle.status !== "in_yard") return false;
-    if (filters.loc === "importing" && vehicle.status === "in_yard")
-      return false;
+    if (filters.loc === "yard" && !vehicle.is_available) return false;
+    if (filters.loc === "importing" && vehicle.is_available) return false;
     return true;
   });
 }

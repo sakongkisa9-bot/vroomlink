@@ -21,7 +21,7 @@ export function YardQrCodeButton({
   const codeRef = useRef<HTMLDivElement>(null);
   useEffect(() => setOrigin(window.location.origin), []);
   const marketplaceUrl = origin
-    ? `${origin}/yard/${encodeURIComponent(slug)}`
+    ? `${origin}/y/${encodeURIComponent(slug)}`
     : "";
 
   function downloadQrCode() {

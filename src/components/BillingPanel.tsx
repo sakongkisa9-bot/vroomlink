@@ -1,0 +1,551 @@
+import { Download, Printer } from "lucide-react";
+import { useEffect, useState } from "react";
+import { useServerFn } from "@tanstack/react-start";
+import { toast } from "sonner";
+import { BILLING_PLANS, type PlanTier } from "@/lib/billing-plans";
+import {
+  cancelScheduledBillingDowngrade,
+  getBillingDashboard,
+  scheduleBillingDowngrade,
+  startBillingCheckout,
+} from "@/lib/billing.functions";
+import { BillingPlans } from "./BillingPlans";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "./ui/dialog";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
+
+type BillingDashboard = Awaited<ReturnType<typeof getBillingDashboard>>;
+type PaymentMethod = "mpesa" | "paystack";
+
+function formatDate(value: string | null) {
+  if (!value) return "Not set";
+  return new Intl.DateTimeFormat("en-KE", {
+    dateStyle: "medium",
+    timeZone: "Africa/Nairobi",
+  }).format(new Date(value));
+}
+
+function formatPhone(value: string) {
+  const digits = value.replace(/\D/g, "");
+  if (digits.startsWith("0")) return `254${digits.slice(1, 10)}`;
+  if (digits.startsWith("254")) return digits.slice(0, 12);
+  return digits.startsWith("7") || digits.startsWith("1")
+    ? `254${digits.slice(0, 9)}`
+    : digits.slice(0, 12);
+}
+
+function csvCell(value: string) {
+  return `"${value.replaceAll('"', '""')}"`;
+}
+
+export function BillingPanel({
+  paymentOnly = false,
+}: {
+  paymentOnly?: boolean;
+}) {
+  const loadBilling = useServerFn(getBillingDashboard);
+  const beginCheckout = useServerFn(startBillingCheckout);
+  const scheduleDowngrade = useServerFn(scheduleBillingDowngrade);
+  const cancelDowngrade = useServerFn(cancelScheduledBillingDowngrade);
+  const [dashboard, setDashboard] = useState<BillingDashboard | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [selectedTier, setSelectedTier] = useState<PlanTier | null>(null);
+  const [method, setMethod] = useState<PaymentMethod>("mpesa");
+  const [phone, setPhone] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  async function refresh() {
+    setLoading(true);
+    try {
+      setDashboard(await loadBilling());
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Could not load billing details.",
+      );
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    void loadBilling()
+      .then((result) => {
+        if (active) setDashboard(result);
+      })
+      .catch((error: unknown) => {
+        if (active)
+          toast.error(
+            error instanceof Error
+              ? error.message
+              : "Could not load billing details.",
+          );
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [loadBilling]);
+
+  useEffect(() => {
+    if (!paymentOnly) return;
+    let active = true;
+    const interval = window.setInterval(() => {
+      void loadBilling()
+        .then((latest) => {
+          if (!active) return;
+          setDashboard(latest);
+          if (
+            latest.subscription_status === "active" &&
+            latest.current_period_end &&
+            new Date(latest.current_period_end).getTime() > Date.now()
+          ) {
+            window.location.reload();
+          }
+        })
+        .catch((error: unknown) => {
+          if (active) {
+            window.clearInterval(interval);
+            toast.error(
+              error instanceof Error
+                ? error.message
+                : "Could not check the payment status.",
+            );
+          }
+        });
+    }, 10000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
+  }, [loadBilling, paymentOnly]);
+
+  const graceDaysLeft = dashboard?.current_period_end
+    ? Math.ceil(
+        (new Date(dashboard.current_period_end).getTime() +
+          3 * 86400000 -
+          Date.now()) /
+          86400000,
+      )
+    : 0;
+  const inGrace = Boolean(
+    dashboard?.current_period_end &&
+    new Date(dashboard.current_period_end).getTime() < Date.now() &&
+    graceDaysLeft > 0,
+  );
+  const tierIndex = dashboard
+    ? BILLING_PLANS.findIndex((plan) => plan.tier === dashboard.plan_tier)
+    : -1;
+
+  async function chooseTier(tier: PlanTier) {
+    if (!dashboard) return;
+    const nextIndex = BILLING_PLANS.findIndex((plan) => plan.tier === tier);
+    if (nextIndex < tierIndex) {
+      if (
+        !window.confirm(
+          `Schedule a switch to ${BILLING_PLANS[nextIndex]?.name} at the end of this billing period?`,
+        )
+      )
+        return;
+      try {
+        await scheduleDowngrade({ data: { planTier: tier } });
+        toast.success(
+          "Downgrade scheduled for the end of this billing period.",
+        );
+        await refresh();
+      } catch (error) {
+        toast.error(
+          error instanceof Error
+            ? error.message
+            : "Could not schedule the downgrade.",
+        );
+      }
+      return;
+    }
+    setSelectedTier(tier);
+  }
+
+  async function submitCheckout() {
+    if (!selectedTier) return;
+    if (method === "mpesa" && !phone) {
+      toast.error("Enter the M-Pesa phone number for the STK prompt.");
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const result = await beginCheckout({
+        data: {
+          planTier: selectedTier,
+          provider: method,
+          ...(method === "mpesa" ? { phone } : {}),
+        },
+      });
+      if (result.provider === "paystack") {
+        window.location.assign(result.authorizationUrl);
+        return;
+      }
+      toast.success(result.message);
+      setSelectedTier(null);
+      setPhone("");
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Could not start checkout.",
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  function downloadInvoices() {
+    if (!dashboard) return;
+    const headers = [
+      "Invoice Number",
+      "Plan Tier",
+      "Amount KES",
+      "Payment Method",
+      "Reference",
+      "Status",
+      "Period Start",
+      "Period End",
+      "Created At",
+    ];
+    const rows = dashboard.invoices.map((invoice) => [
+      invoice.invoice_number,
+      invoice.plan_tier,
+      invoice.amount_kes,
+      invoice.payment_method,
+      invoice.transaction_reference,
+      invoice.status,
+      invoice.period_start,
+      invoice.period_end,
+      invoice.created_at,
+    ]);
+    const csv = [headers, ...rows]
+      .map((row) => row.map(csvCell).join(","))
+      .join("\r\n");
+    const url = URL.createObjectURL(
+      new Blob([csv], { type: "text/csv;charset=utf-8" }),
+    );
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "vroomlink-billing-invoices.csv";
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  if (loading)
+    return (
+      <p className="py-8 text-sm text-muted-foreground">
+        Loading billing details…
+      </p>
+    );
+  if (!dashboard)
+    return (
+      <p className="py-8 text-sm text-muted-foreground">
+        Billing details are unavailable for this account.
+      </p>
+    );
+
+  const currentPlan = BILLING_PLANS.find(
+    (plan) => plan.tier === dashboard.plan_tier,
+  );
+
+  return (
+    <div className="space-y-8">
+      {paymentOnly ? (
+        <div className="space-y-3">
+          <p>
+            Renew the <strong>{currentPlan?.name}</strong> plan to restore
+            workspace access.
+          </p>
+          <p className="text-sm">
+            KSh {currentPlan?.monthlyKsh.toLocaleString("en-KE")} per month
+          </p>
+          <button
+            type="button"
+            onClick={() => setSelectedTier(dashboard.plan_tier)}
+            className="h-11 bg-teal-700 px-5 font-bold text-white hover:bg-teal-800"
+          >
+            Pay now
+          </button>
+        </div>
+      ) : (
+        <>
+          {inGrace && (
+            <section
+              role="status"
+              className="border-l-4 border-amber-500 bg-amber-50 p-4 text-sm text-amber-950"
+            >
+              <p className="font-bold">Subscription payment is overdue</p>
+              <p className="mt-1">
+                Staff dashboards will be locked after the 3-day grace period.{" "}
+                {graceDaysLeft} {graceDaysLeft === 1 ? "day" : "days"} remain.
+              </p>
+            </section>
+          )}
+          {dashboard.subscription_status === "suspended" && (
+            <section
+              role="status"
+              className="border-l-4 border-red-600 bg-red-50 p-4 text-sm text-red-950"
+            >
+              <p className="font-bold">Staff access is suspended</p>
+              <p className="mt-1">
+                Complete a payment to reactivate your subscription and staff
+                dashboards.
+              </p>
+            </section>
+          )}
+
+          <section className="grid gap-4 border-b border-slate-200 pb-6 sm:grid-cols-3">
+            <div>
+              <p className="text-xs font-semibold uppercase text-slate-500">
+                Current plan
+              </p>
+              <p className="mt-1 text-lg font-bold">{currentPlan?.name}</p>
+            </div>
+            <div>
+              <p className="text-xs font-semibold uppercase text-slate-500">
+                Subscription status
+              </p>
+              <p className="mt-1 text-lg font-bold capitalize">
+                {dashboard.subscription_status.replace("_", " ")}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs font-semibold uppercase text-slate-500">
+                Current period ends
+              </p>
+              <p className="mt-1 text-lg font-bold">
+                {formatDate(dashboard.current_period_end)}
+              </p>
+            </div>
+          </section>
+
+          {dashboard.scheduled_plan_tier && (
+            <section className="flex flex-wrap items-center justify-between gap-3 border border-amber-300 bg-amber-50 p-4 text-sm">
+              <p>
+                Downgrade to{" "}
+                <strong>
+                  {
+                    BILLING_PLANS.find(
+                      (plan) => plan.tier === dashboard.scheduled_plan_tier,
+                    )?.name
+                  }
+                </strong>{" "}
+                scheduled for {formatDate(dashboard.current_period_end)}.
+              </p>
+              <button
+                type="button"
+                className="border border-slate-400 px-3 py-2 font-semibold"
+                onClick={async () => {
+                  try {
+                    await cancelDowngrade();
+                    toast.success("Scheduled downgrade cancelled.");
+                    await refresh();
+                  } catch (error) {
+                    toast.error(
+                      error instanceof Error
+                        ? error.message
+                        : "Could not cancel the downgrade.",
+                    );
+                  }
+                }}
+              >
+                Cancel downgrade
+              </button>
+            </section>
+          )}
+
+          <section>
+            <div className="mb-4">
+              <h2 className="text-lg font-bold">Plans and pricing</h2>
+              <p className="mt-1 text-sm text-slate-600">
+                Active vehicles: {dashboard.counts.active_vehicles} · Managers:{" "}
+                {dashboard.counts.managers} · Salespeople:{" "}
+                {dashboard.counts.salespeople} · Brokers:{" "}
+                {dashboard.counts.brokers}
+              </p>
+            </div>
+            <BillingPlans
+              currentTier={dashboard.plan_tier}
+              onSelect={(tier) => void chooseTier(tier)}
+            />
+          </section>
+
+          <section className="print:break-before-page">
+            <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-bold">Billing &amp; invoices</h2>
+                <p className="mt-1 text-sm text-slate-600">
+                  {dashboard.invoices.length} recent invoices
+                </p>
+              </div>
+              <div className="flex gap-2 print:hidden">
+                <button
+                  type="button"
+                  title="Download invoice history as CSV"
+                  onClick={downloadInvoices}
+                  className="inline-flex h-9 items-center gap-2 border border-slate-300 px-3 text-sm font-semibold"
+                >
+                  <Download className="h-4 w-4" /> Download
+                </button>
+                <button
+                  type="button"
+                  title="Print invoice history"
+                  onClick={() => window.print()}
+                  className="inline-flex h-9 items-center gap-2 border border-slate-300 px-3 text-sm font-semibold"
+                >
+                  <Printer className="h-4 w-4" /> Print
+                </button>
+              </div>
+            </div>
+            <div className="overflow-x-auto border border-slate-200">
+              <table className="w-full min-w-[820px] border-collapse text-left text-sm">
+                <thead className="bg-slate-50 text-xs uppercase text-slate-600">
+                  <tr>
+                    <th className="px-3 py-3">Invoice</th>
+                    <th className="px-3 py-3">Date</th>
+                    <th className="px-3 py-3">Plan</th>
+                    <th className="px-3 py-3">Amount</th>
+                    <th className="px-3 py-3">Method / reference</th>
+                    <th className="px-3 py-3">Period</th>
+                    <th className="px-3 py-3">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {dashboard.invoices.length === 0 ? (
+                    <tr>
+                      <td
+                        className="px-3 py-6 text-center text-slate-500"
+                        colSpan={7}
+                      >
+                        No invoices yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    dashboard.invoices.map((invoice) => (
+                      <tr
+                        key={invoice.id}
+                        className="border-t border-slate-200"
+                      >
+                        <td className="px-3 py-3 font-semibold">
+                          {invoice.invoice_number}
+                        </td>
+                        <td className="px-3 py-3">
+                          {formatDate(invoice.created_at)}
+                        </td>
+                        <td className="px-3 py-3 capitalize">
+                          {invoice.plan_tier}
+                        </td>
+                        <td className="px-3 py-3">
+                          KSh{" "}
+                          {Number(invoice.amount_kes).toLocaleString("en-KE")}
+                        </td>
+                        <td className="px-3 py-3">
+                          <span className="capitalize">
+                            {invoice.payment_method}
+                          </span>
+                          <br />
+                          <span className="text-xs text-slate-500">
+                            {invoice.transaction_reference}
+                          </span>
+                        </td>
+                        <td className="px-3 py-3">
+                          {formatDate(invoice.period_start)} –{" "}
+                          {formatDate(invoice.period_end)}
+                        </td>
+                        <td className="px-3 py-3 capitalize">
+                          {invoice.status}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </>
+      )}
+
+      <Dialog
+        open={selectedTier !== null}
+        onOpenChange={(open) => !open && setSelectedTier(null)}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              Checkout ·{" "}
+              {BILLING_PLANS.find((plan) => plan.tier === selectedTier)?.name}
+            </DialogTitle>
+            <DialogDescription>
+              Choose how you would like to pay. Your plan and charge are
+              verified on the server.
+            </DialogDescription>
+          </DialogHeader>
+          {selectedTier && (
+            <div className="space-y-4">
+              <Tabs
+                value={method}
+                onValueChange={(value) => setMethod(value as PaymentMethod)}
+              >
+                <TabsList className="grid w-full grid-cols-2">
+                  <TabsTrigger value="mpesa">M-Pesa</TabsTrigger>
+                  <TabsTrigger value="paystack">Card auto-renew</TabsTrigger>
+                </TabsList>
+                <TabsContent value="mpesa" className="space-y-3 pt-3">
+                  <label className="block space-y-1 text-sm font-semibold">
+                    M-Pesa phone number
+                    <input
+                      value={phone}
+                      onChange={(event) =>
+                        setPhone(formatPhone(event.target.value))
+                      }
+                      inputMode="tel"
+                      autoComplete="tel"
+                      placeholder="254712345678"
+                      className="h-10 w-full border border-slate-300 px-3 font-normal"
+                    />
+                  </label>
+                  <p className="text-xs text-slate-500">
+                    The STK prompt will be sent to this number.
+                  </p>
+                </TabsContent>
+                <TabsContent
+                  value="paystack"
+                  className="pt-3 text-sm text-slate-600"
+                >
+                  Pay securely by card. Monthly renewal will use the selected
+                  Paystack plan.
+                </TabsContent>
+              </Tabs>
+              <div className="border-t border-slate-200 pt-4">
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => void submitCheckout()}
+                  className="h-11 w-full bg-teal-700 px-4 font-bold text-white hover:bg-teal-800 disabled:opacity-50"
+                >
+                  {submitting
+                    ? "Starting checkout…"
+                    : method === "mpesa"
+                      ? "Send M-Pesa prompt"
+                      : "Continue to Paystack"}
+                </button>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

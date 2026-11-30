@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { DealerWorkspace } from "./dealer";
+import { SalespersonWorkspace } from "@/components/SalespersonWorkspace";
 
 export const Route = createFileRoute("/salesperson")({
   head: () => ({ meta: [{ title: "Salesperson Workspace | VroomLink" }] }),
-  component: () => <DealerWorkspace expectedRole="SALESPERSON" />,
+  component: SalespersonWorkspace,
 });

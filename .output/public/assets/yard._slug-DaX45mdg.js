@@ -1,0 +1,1 @@
+import{r as e}from"./useRouter-jReI_Skg.js";import{t}from"./link-BU7iyWeQ.js";var n=e(),r=()=>(0,n.jsxs)(`div`,{className:`p-12 text-center`,children:[(0,n.jsx)(`p`,{className:`mb-4 text-muted-foreground`,children:`This car yard is unavailable.`}),(0,n.jsx)(t,{to:`/`,className:`font-medium text-primary`,children:`Choose another yard`})]});export{r as notFoundComponent};

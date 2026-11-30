@@ -21,6 +21,24 @@ npm i
 npm run dev
 ```
 
+### Run everything locally (no Railway needed)
+
+`npm run dev:local` starts a throwaway PostgreSQL inside the project (data lives
+in `.local-db/`, which is git-ignored), applies every file in
+`railway/migrations`, seeds a demo yard, and starts the app at
+http://localhost:3000. Sign-in is email and password only (Google is disabled
+locally). Every seeded account uses the password `Vroomlink123!`:
+
+- `developer@vroomlink.test`: developer admin panel
+- `owner@vroomlink.test`: owner workspace
+- `manager@vroomlink.test`: yard manager workspace
+- `salesperson@vroomlink.test`: salesperson workspace
+- `broker@vroomlink.test`: broker dashboard
+
+Run `npm run dev:local -- --reset` to wipe the local database and start fresh.
+It never reads or writes the Railway `DATABASE_URL`, so you can deploy to
+Railway afterwards by pushing as usual and setting the production variables.
+
 ## Built with
 
 - TanStack Start
@@ -41,6 +59,14 @@ server environment variables (never expose them through a `VITE_` variable):
 - `BETTER_AUTH_SECRET`: a random string of at least 32 characters.
 - `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`: a Google OAuth web client whose
   authorized redirect URI is `<BETTER_AUTH_URL>/api/auth/callback/google`.
+- `MPESA_CONSUMER_KEY`, `MPESA_CONSUMER_SECRET`, `MPESA_SHORTCODE`,
+  `MPESA_PASSKEY`, and `MPESA_CALLBACK_URL` for Safaricom Daraja STK Push.
+  Set `MPESA_ENVIRONMENT=sandbox` when using Daraja sandbox credentials.
+- `PAYSTACK_SECRET_KEY` and `PAYSTACK_PLAN_CODE_GROWTH`,
+  `PAYSTACK_PLAN_CODE_PRO`, and
+  `PAYSTACK_PLAN_CODE_ENTERPRISE` for recurring KES plans.
+- `RESEND_API_KEY` and an optional verified `RESEND_FROM_EMAIL` for payment
+  receipts. Without a Resend key, invoices are still recorded but email is not sent.
 
 Staff prove ownership of their assigned email by signing in with Google first;
 that verified sign-in links the matching worker record. Afterwards they can add
@@ -78,6 +104,20 @@ npm run db:migrate -- 0008_separate_broker_and_salesperson_roles.sql
 npm run db:migrate -- 0009_vehicle_details.sql
 npm run db:migrate -- 0010_railway_auth_and_images.sql
 npm run db:migrate -- 0011_temporary_passwords.sql
+npm run db:migrate -- 0012_yard_stages.sql
+npm run db:migrate -- 0013_vehicle_bay_location.sql
+npm run db:migrate -- 0014_sale_salesperson.sql
+npm run db:migrate -- 0015_deals_leads_commission.sql
+npm run db:migrate -- 0016_broker_leads_status_and_payout.sql
+npm run db:migrate -- 0017_partnership_requests.sql
+npm run db:migrate -- 0018_billing_subscriptions.sql
+npm run db:migrate -- 0019_public_showroom_inquiries.sql
+npm run db:migrate -- 0020_subscription_workspace_lock.sql
+npm run db:migrate -- 0021_remove_starter_plan.sql
+npm run db:migrate -- 0022_yard_customer_deposits.sql
+npm run db:migrate -- 0023_vehicle_video_urls.sql
+npm run db:migrate -- 0019_public_showroom_inquiries.sql
+npm run db:migrate -- 0018_billing_subscriptions.sql
 ```
 
 The migration runner executes the checked-in SQL file using the project's
@@ -135,9 +175,18 @@ the salesperson workspace. Yard owners manage staff and oversee the yard,
 salespeople manage inventory and record sales, and brokers use the referral
 workspace.
 
-Dealer subscriptions are marked expired on app transactions after their expiry
-time. For expiry processing independent of traffic, configure a Railway scheduled
-job to run `select expire_dealer_subscriptions();` periodically. Subscription
-payment recording accepts normalized Stripe/M-Pesa event data through an
-authenticated super-admin server function; provider callback URLs and signature
-verification still need to be added before enabling live webhooks.
+Dealer subscription state and scheduled downgrades are reconciled on app
+transactions. For expiry processing independent of traffic, configure a Railway
+scheduled job to run `select expire_dealer_subscriptions();` and
+`select apply_scheduled_plan_downgrades();` periodically. Configure Daraja's
+callback URL as `<BETTER_AUTH_URL>/api/webhooks/mpesa` and Paystack's webhook URL
+as `<BETTER_AUTH_URL>/api/webhooks/paystack`; Paystack callbacks are verified
+with `PAYSTACK_SECRET_KEY`. The owner Billing tab supports M-Pesa STK Push,
+Paystack card renewals, end-of-period downgrades, and printable/CSV invoice
+history. Apply migration `0018_billing_subscriptions.sql` before enabling these
+provider callbacks.
+Migration `0020_subscription_workspace_lock.sql` adds the super-admin
+subscription status toggle and enforces locked workspaces in both application
+authorization and row-level security. Inactive subscriptions show staff an
+expired notice; owners retain billing-only access to renew their selected plan.
+Successful payment callbacks reactivate the subscription automatically.

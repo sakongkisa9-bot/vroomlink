@@ -24,12 +24,28 @@ describe("App routing", () => {
       context: { queryClient: new QueryClient() },
     });
 
-    expect(router.matchRoutes("/yard/example-yard").at(-1)?.routeId).toBe(
-      "/yard/$slug",
+    expect(router.matchRoutes("/y/example-yard").at(-1)?.routeId).toBe(
+      "/y/$slug/",
     );
     expect(router.matchRoutes("/salesperson").at(-1)?.routeId).toBe(
       "/salesperson",
     );
     expect(router.matchRoutes("/dealer").at(-1)?.routeId).toBe("/dealer");
+  });
+
+  it("matches a role-specific yard portal", () => {
+    const router = createRouter({
+      routeTree,
+      context: { queryClient: new QueryClient() },
+    });
+
+    const ownerMatches = router.matchRoutes("/y/example-yard/owner");
+    const brokerMatches = router.matchRoutes("/y/example-yard/broker");
+
+    expect(ownerMatches.at(-1)?.routeId).toBe("/y/$slug/$role");
+    expect(brokerMatches.at(-1)?.routeId).toBe("/y/$slug/$role");
+    expect(ownerMatches.map((match) => match.routeId)).not.toContain(
+      "/y/$slug/",
+    );
   });
 });

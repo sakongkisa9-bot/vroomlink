@@ -1,8 +1,9 @@
 import { createServerFn } from "@tanstack/react-start";
+import { getRequest } from "@tanstack/react-start/server";
 import { z } from "zod";
 import { requireRailwaySystemActiveMiddleware } from "@/integrations/railway-middleware";
 
-export type { PublicVehicle, PublicYard, VehicleStatus } from "./catalog.types";
+export type { PublicVehicle, PublicYard } from "./catalog.types";
 
 export const getSystemStatus = createServerFn({ method: "GET" }).handler(
   async () => {
@@ -26,6 +27,18 @@ const publicYardSchema = z.object({
     .max(80)
     .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
 });
+
+export const resolveCustomDomainYard = createServerFn({ method: "GET" })
+  .middleware([requireRailwaySystemActiveMiddleware])
+  .handler(async () => {
+    const request = getRequest();
+    const host = request?.headers.get("host")?.trim();
+    if (!host) return null;
+    const normalized = host.split(":")[0]?.toLowerCase() ?? "";
+    if (["localhost", "127.0.0.1", "0.0.0.0"].includes(normalized)) return null;
+    const { getRailwayCustomDomainYard } = await import("./railway.server");
+    return getRailwayCustomDomainYard(normalized);
+  });
 
 export const getPublicYardMarketplace = createServerFn({ method: "GET" })
   .middleware([requireRailwaySystemActiveMiddleware])
@@ -61,7 +74,43 @@ const depositSchema = z.object({
     .trim()
     .regex(/^(\+?254|0)[17]\d{8}$/, "Enter a valid Kenyan phone number"),
   ref: z.string().uuid().optional(),
+  preferredDate: z.string().date().optional(),
+  note: z.string().trim().max(500).optional(),
 });
+
+const customerDepositProofSchema = z.object({
+  vehicleId: z.string().uuid(),
+  customerName: z.string().trim().min(2).max(100),
+  customerPhone: z
+    .string()
+    .trim()
+    .regex(/^(\+?254|0)[17]\d{8}$/, "Enter a valid Kenyan phone number"),
+  amountSentKsh: z.number().int().positive().safe(),
+  transactionCode: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z0-9]{6,16}$/, "Enter a valid M-Pesa transaction code"),
+  ref: z.string().uuid().optional(),
+});
+
+export const submitCustomerDepositProof = createServerFn({ method: "POST" })
+  .middleware([requireRailwaySystemActiveMiddleware])
+  .inputValidator((input: z.input<typeof customerDepositProofSchema>) =>
+    customerDepositProofSchema.parse(input),
+  )
+  .handler(async ({ data }) => {
+    const { createRailwayCustomerDepositReservation } =
+      await import("./railway.server");
+    return createRailwayCustomerDepositReservation({
+      vehicleId: data.vehicleId,
+      customerName: data.customerName,
+      customerPhone: data.customerPhone,
+      amountSentKsh: data.amountSentKsh,
+      transactionCode: data.transactionCode,
+      referralWorkerId: data.ref ?? null,
+    });
+  });
 
 export const createBookingDeposit = createServerFn({ method: "POST" })
   .middleware([requireRailwaySystemActiveMiddleware])
@@ -75,5 +124,7 @@ export const createBookingDeposit = createServerFn({ method: "POST" })
       customerName: data.customerName,
       customerPhone: data.customerPhone,
       referralBrokerId: data.ref ?? null,
+      preferredDate: data.preferredDate ?? null,
+      note: data.note ?? null,
     });
   });

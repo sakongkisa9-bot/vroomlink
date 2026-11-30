@@ -8,19 +8,38 @@ import {
   requireRailwayAuthAllowingTemporaryPassword,
 } from "@/integrations/railway-auth-middleware";
 import { getRailwayAuth } from "@/integrations/railway-auth.server";
+import { normalizeBrand } from "./brand";
+import type { DealPaymentMethod, DealStatus, LeadStatus } from "./deals";
 import { getRailwayClient, withRailwayTransaction } from "./railway.server";
+import { billingPlan, DEFAULT_PLAN_TIER, type PlanTier } from "./billing-plans";
+import { setResponseStatus } from "@tanstack/react-start/server";
 
 const uuid = z.string().uuid();
 const money = z.number().int().safe().nonnegative();
 type WorkspaceRole = "OWNER" | "YARD_MANAGER" | "SALESPERSON" | "BROKER";
+const dealPaymentMethods = [
+  "MPESA",
+  "BANK_TRANSFER",
+  "FINANCING",
+  "CASH",
+] as const;
+const leadStatuses = ["NEW", "FOLLOWING_UP", "CONVERTED", "LOST"] as const;
+const brokerLeadStatuses = [
+  "NEW",
+  "CONTACTED",
+  "VIEWING_SCHEDULED",
+  "NEGOTIATING",
+  "SOLD",
+  "LOST",
+] as const;
 
 const createCarSchema = z.object({
   dealerId: uuid.optional(),
-  brand: z.string().trim().min(1).max(80),
+  brand: z.string().trim().min(1).max(80).transform(normalizeBrand),
   model: z.string().trim().min(1).max(120),
   chassisNumber: z.string().trim().min(1).max(100).nullable().optional(),
   sellingPrice: money.positive(),
-  statusBadge: z.enum(["PURCHASED", "ON_OCEAN", "PORT_CLEARING", "IN_YARD"]),
+  stageId: uuid,
   year: z.number().int().min(1900).max(2100),
   mileageKm: z.number().int().nonnegative(),
   engineCc: z.number().int().positive().nullable().optional(),
@@ -32,7 +51,15 @@ const createCarSchema = z.object({
   bookingDepositKsh: money,
   etaDate: z.string().date().nullable().optional(),
   images: z.array(z.string().trim().min(1).max(500)).max(12).default([]),
+  videoUrl: z
+    .string()
+    .url()
+    .max(500)
+    .refine((value) => /^https?:\/\//i.test(value), "Use an HTTP(S) URL.")
+    .nullable()
+    .optional(),
   description: z.string().trim().max(2000).nullable().optional(),
+  bayLocation: z.string().trim().max(60).nullable().optional(),
   sourceCountry: z.string().trim().max(80).nullable().optional(),
   sourceSeller: z.string().trim().max(160).nullable().optional(),
   titleStatus: z.string().trim().max(80).nullable().optional(),
@@ -51,11 +78,11 @@ const createCarSchema = z.object({
 });
 const updateCarSchema = z.object({
   carId: uuid,
-  brand: z.string().trim().min(1).max(80),
+  brand: z.string().trim().min(1).max(80).transform(normalizeBrand),
   model: z.string().trim().min(1).max(120),
   chassisNumber: z.string().trim().min(1).max(100).nullable(),
   sellingPrice: money.positive(),
-  statusBadge: z.enum(["PURCHASED", "ON_OCEAN", "PORT_CLEARING", "IN_YARD"]),
+  stageId: uuid,
   year: z.number().int().min(1900).max(2100),
   mileageKm: z.number().int().nonnegative(),
   engineCc: z.number().int().positive().nullable(),
@@ -67,6 +94,12 @@ const updateCarSchema = z.object({
   bookingDepositKsh: money,
   etaDate: z.string().date().nullable(),
   images: z.array(z.string().trim().min(1).max(500)).max(12),
+  videoUrl: z
+    .string()
+    .url()
+    .max(500)
+    .refine((value) => /^https?:\/\//i.test(value), "Use an HTTP(S) URL.")
+    .nullable(),
   description: z.string().trim().max(2000).nullable(),
   cifPurchasePrice: money,
   kraImportDuty: money,
@@ -74,6 +107,7 @@ const updateCarSchema = z.object({
   flatbedTransport: money,
   brokerWholesalePrice: money,
   brokerCommissionRatePercent: z.number().min(0).max(100),
+  bayLocation: z.string().trim().max(60).nullable(),
   sourceCountry: z.string().trim().max(80).nullable(),
   sourceSeller: z.string().trim().max(160).nullable(),
   titleStatus: z.string().trim().max(80).nullable(),
@@ -84,11 +118,89 @@ const updateCarSchema = z.object({
   serviceHistory: z.string().trim().max(1000).nullable(),
   inspectionNotes: z.string().trim().max(2000).nullable(),
 });
+
+function rejectPlanLimit(message: string): never {
+  setResponseStatus(403);
+  throw new Error(message);
+}
+const stageFields = {
+  name: z.string().trim().min(1).max(60),
+  isPublic: z.boolean(),
+  isAvailable: z.boolean(),
+};
+const createYardStageSchema = z.object(stageFields);
+const updateYardStageSchema = z.object({ stageId: uuid, ...stageFields });
+const customDomainSchema = z.object({
+  customDomain: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .max(253)
+    .regex(
+      /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/,
+      "Enter a valid domain name.",
+    )
+    .nullable(),
+});
+const customerDepositSettingsSchema = z
+  .object({
+    depositEnabled: z.boolean(),
+    depositAmountKsh: z.number().int().positive().safe().nullable(),
+    paymentMethod: z.enum(["paybill", "till", "pochi", "phone"]),
+    paymentNumber: z.string().trim().max(40),
+    paymentAccount: z.string().trim().max(100).nullable(),
+    paymentAccountName: z.string().trim().max(120),
+  })
+  .superRefine((settings, context) => {
+    if (!settings.depositEnabled) return;
+    if (settings.depositAmountKsh === null)
+      context.addIssue({
+        code: "custom",
+        path: ["depositAmountKsh"],
+        message: "Enter the deposit amount.",
+      });
+    if (!settings.paymentNumber)
+      context.addIssue({
+        code: "custom",
+        path: ["paymentNumber"],
+        message: "Enter the M-Pesa payment number.",
+      });
+    if (!settings.paymentAccountName)
+      context.addIssue({
+        code: "custom",
+        path: ["paymentAccountName"],
+        message: "Enter the registered account name.",
+      });
+    if (settings.paymentMethod === "paybill" && !settings.paymentAccount)
+      context.addIssue({
+        code: "custom",
+        path: ["paymentAccount"],
+        message: "Enter the Paybill account number.",
+      });
+  });
+const reviewCustomerDepositSchema = z.object({
+  reservationId: uuid,
+  action: z.enum(["verify", "reject"]),
+});
+const moveYardStageSchema = z.object({
+  stageId: uuid,
+  direction: z.enum(["up", "down"]),
+});
+const deleteYardStageSchema = z.object({
+  stageId: uuid,
+  moveCarsToStageId: uuid,
+});
+const moveVehicleStageSchema = z.object({ carId: uuid, stageId: uuid });
+const deleteVehicleSchema = z.object({ carId: uuid });
 const deleteVehicleImageUploadsSchema = z.object({
   imageIds: z.array(uuid).max(12),
 });
 const setAccountPasswordSchema = z.object({
   newPassword: z.string().min(8).max(128),
+});
+const resolveYardPortalSchema = z.object({
+  slug: z.string().trim().min(1).max(80),
+  role: z.enum(["owner", "manager", "sales", "broker"]),
 });
 const temporaryPassword = z.string().min(8).max(128);
 const changeTemporaryPasswordSchema = z.object({
@@ -96,6 +208,7 @@ const changeTemporaryPasswordSchema = z.object({
   newPassword: temporaryPassword,
 });
 const submitBrokerLeadSchema = z.object({
+  yardId: uuid.optional(),
   carId: uuid,
   customerName: z.string().trim().min(1).max(160),
   customerPhone: z
@@ -105,11 +218,90 @@ const submitBrokerLeadSchema = z.object({
     .max(24)
     .regex(/^[+()\d\s-]+$/),
 });
+const getBrokerDashboardSchema = z.object({ yardId: uuid.optional() });
+const getSalespersonDashboardSchema = z.object({ yardId: uuid.optional() });
 
 const recordVehicleSaleSchema = z.object({
   carId: uuid,
   brokerWorkerId: uuid.nullable(),
+  salespersonWorkerId: uuid.nullable().default(null),
+  allowPreOrder: z.boolean().default(false),
   finalSalePrice: money.positive(),
+});
+
+const phoneField = z
+  .string()
+  .trim()
+  .min(7)
+  .max(24)
+  .regex(/^[+()\d\s-]+$/, "Enter a valid phone number.");
+const partnershipRequestSchema = z.discriminatedUnion("requestType", [
+  z.object({
+    requestType: z.literal("yard_registration"),
+    fullName: z.string().trim().min(2).max(160),
+    email: z
+      .string()
+      .trim()
+      .email()
+      .max(254)
+      .transform((value) => value.toLowerCase()),
+    phone: phoneField,
+    yardName: z.string().trim().min(2).max(120),
+    location: z.string().trim().min(2).max(160),
+    preferredTier: z.enum(["standard_qr", "custom_domain"]),
+    notes: z.string().trim().max(1000).nullable().default(null),
+  }),
+  z.object({
+    requestType: z.enum(["independent_broker", "referral_partner"]),
+    fullName: z.string().trim().min(2).max(160),
+    email: z
+      .string()
+      .trim()
+      .email()
+      .max(254)
+      .transform((value) => value.toLowerCase()),
+    phone: phoneField,
+    location: z.string().trim().min(2).max(160),
+    notes: z.string().trim().max(1000).nullable().default(null),
+  }),
+]);
+const partnershipRequestStatusSchema = z.object({
+  requestId: uuid,
+  status: z.enum(["approved", "rejected"]),
+});
+const submitDealSchema = z.object({
+  carId: uuid,
+  clientName: z.string().trim().min(1).max(160),
+  clientPhone: phoneField,
+  agreedPrice: money.positive(),
+  paymentMethod: z.enum(dealPaymentMethods),
+  brokerWorkerId: uuid.nullable().default(null),
+  note: z.string().trim().max(500).nullable().default(null),
+  leadId: uuid.nullable().default(null),
+});
+const createLeadSchema = z.object({
+  clientName: z.string().trim().min(1).max(160),
+  clientPhone: phoneField.nullable().default(null),
+  carId: uuid.nullable().default(null),
+  note: z.string().trim().max(500).nullable().default(null),
+});
+const updateLeadSchema = z.object({
+  leadId: uuid,
+  status: z.enum(leadStatuses),
+});
+const updateBrokerLeadStatusSchema = z.object({
+  leadId: uuid,
+  status: z.enum(brokerLeadStatuses),
+});
+const reviewDealSchema = z.object({
+  dealId: uuid,
+  action: z.enum(["verify_deposit", "approve", "reject"]),
+  reason: z.string().trim().max(300).nullable().default(null),
+});
+const markCommissionPaidSchema = z.object({ saleId: uuid });
+const setCommissionRateSchema = z.object({
+  workerId: uuid,
+  ratePercent: z.number().min(0).max(100),
 });
 
 const createDealerSchema = z.object({
@@ -258,8 +450,12 @@ async function assertDealerWorker(
       and w.auth_user_id = ${userId}
       and w.is_active
       and d.is_active
-      and d.subscription_status = 'ACTIVE'
-      and d.subscription_expires_at > now()
+      and (
+        (d.subscription_status in ('trial', 'active')
+          and coalesce(d.current_period_end, d.subscription_expires_at) > now())
+        or (d.subscription_status = 'past_due'
+          and coalesce(d.current_period_end, d.subscription_expires_at) > now() - interval '3 days')
+      )
       and (
         (${allowedRoles.includes("OWNER")} and w.workspace_role = 'OWNER')
         or (${allowedRoles.includes("YARD_MANAGER")} and w.workspace_role = 'YARD_MANAGER')
@@ -293,8 +489,12 @@ async function resolveCurrentDealerId(
     where w.auth_user_id = ${userId}
       and w.is_active
       and d.is_active
-      and d.subscription_status = 'ACTIVE'
-      and d.subscription_expires_at > now()
+      and (
+        (d.subscription_status in ('trial', 'active')
+          and coalesce(d.current_period_end, d.subscription_expires_at) > now())
+        or (d.subscription_status = 'past_due'
+          and coalesce(d.current_period_end, d.subscription_expires_at) > now() - interval '3 days')
+      )
       and (
         (${allowedRoles.includes("OWNER")} and w.workspace_role = 'OWNER')
         or (${allowedRoles.includes("YARD_MANAGER")} and w.workspace_role = 'YARD_MANAGER')
@@ -309,12 +509,50 @@ async function resolveCurrentDealerId(
   return membership.dealer_id;
 }
 
+async function requireYardStage(
+  transaction: TransactionSql,
+  yardId: string,
+  stageId: string,
+) {
+  const [stage] = await transaction<
+    {
+      id: string;
+      is_public: boolean;
+      name: string;
+    }[]
+  >`
+    select id, is_public, name from yard_stages
+    where id = ${stageId} and yard_id = ${yardId}
+  `;
+  if (!stage) throw new Error("Choose a valid inventory stage for this yard.");
+  return stage;
+}
+
+async function assertUniqueStageName(
+  transaction: TransactionSql,
+  yardId: string,
+  name: string,
+  exceptStageId: string | null,
+) {
+  const [existing] = await transaction<{ id: string }[]>`
+    select id from yard_stages
+    where yard_id = ${yardId}
+      and lower(btrim(name)) = lower(btrim(${name}))
+      and (${exceptStageId}::uuid is null or id <> ${exceptStageId})
+  `;
+  if (existing) throw new Error("A stage with this name already exists.");
+}
+
 export const createCarWithImportCosts = createServerFn({ method: "POST" })
   .middleware([requireRailwayAuth, requireRailwaySystemActiveMiddleware])
   .inputValidator((input: z.input<typeof createCarSchema>) =>
     createCarSchema.parse(input),
   )
   .handler(async ({ data, context }) => {
+    if (data.brokerWholesalePrice > data.sellingPrice)
+      throw new Error(
+        "Wholesale price cannot exceed the retail listing price.",
+      );
     const actor = principal(context);
     return withRailwayTransaction(actor, async (transaction) => {
       const dealerId = await resolveCurrentDealerId(
@@ -329,28 +567,58 @@ export const createCarWithImportCosts = createServerFn({ method: "POST" })
         actor.userId,
         ["OWNER", "YARD_MANAGER"],
       );
-      const [dealer] = await transaction<{ active: boolean }[]>`
-        select is_active and subscription_status = 'ACTIVE'
-          and subscription_expires_at > now() as active
-        from dealers where id = ${dealerId}
+      const [dealer] = await transaction<
+        {
+          plan_tier: PlanTier;
+          scheduled_plan_tier: PlanTier | null;
+          active: boolean;
+        }[]
+      >`
+        select plan_tier, scheduled_plan_tier,
+          is_active and subscription_status in ('trial', 'active')
+          and coalesce(current_period_end, subscription_expires_at) > now() as active
+        from dealers where id = ${dealerId} for update
       `;
       if (!dealer?.active)
         throw new Error("Dealer subscription is expired or inactive.");
 
+      const enforcedTier = dealer.scheduled_plan_tier ?? dealer.plan_tier;
+      const plan = billingPlan(enforcedTier);
+      const vehicleLimit = plan.maxActiveVehicles;
+      if (data.videoUrl && !plan.allowVideoUrl)
+        rejectPlanLimit(
+          "Vehicle video links are available on Pro Yard and Enterprise.",
+        );
+      const stage = await requireYardStage(transaction, dealerId, data.stageId);
+      if (vehicleLimit !== null && stage.name.toLowerCase() !== "sold") {
+        const [inventory] = await transaction<{ count: number }[]>`
+          select count(*)::integer as count from cars c
+          join yard_stages s on s.id = c.stage_id and s.yard_id = c.dealer_id
+          where c.dealer_id = ${dealerId} and c.deleted_at is null
+            and lower(s.name) <> 'sold'
+            and not exists (select 1 from vehicle_sales vs where vs.car_id = c.id)
+        `;
+        if ((inventory?.count ?? 0) >= vehicleLimit)
+          rejectPlanLimit(
+            `Active vehicle limit (${vehicleLimit}/${vehicleLimit}) reached on ${plan.name}. Archive sold cars or upgrade to Pro Yard for unlimited inventory.`,
+          );
+      }
+
       const [car] = await transaction<{ id: string }[]>`
         insert into cars (
-          dealer_id, brand, model, chassis_number, selling_price, status_badge,
+          dealer_id, brand, model, chassis_number, selling_price, stage_id, is_published,
           year, mileage_km, engine_cc, transmission, fuel, color, body_type, drive,
-          booking_deposit_ksh, eta_date, images, description, source_country,
+          booking_deposit_ksh, eta_date, images, video_url, description, bay_location, source_country,
           source_seller, title_status, logbook_number, import_entry_number,
           condition_grade, accident_history, service_history, inspection_notes
         ) values (
           ${dealerId}, ${data.brand}, ${data.model}, ${data.chassisNumber ?? null},
-          ${data.sellingPrice}, ${data.statusBadge}, ${data.year}, ${data.mileageKm},
+          ${data.sellingPrice}, ${stage.id}, ${stage.is_public}, ${data.year}, ${data.mileageKm},
           ${data.engineCc ?? null}, ${data.transmission}, ${data.fuel},
           ${data.color ?? null}, ${data.bodyType ?? null}, ${data.drive ?? null},
           ${data.bookingDepositKsh}, ${data.etaDate ?? null}, ${data.images},
-          ${data.description ?? null}, ${data.sourceCountry ?? null},
+          ${data.videoUrl ?? null},
+          ${data.description ?? null}, ${data.bayLocation ?? null}, ${data.sourceCountry ?? null},
           ${data.sourceSeller ?? null}, ${data.titleStatus ?? null},
           ${data.logbookNumber ?? null}, ${data.importEntryNumber ?? null},
           ${data.conditionGrade ?? null}, ${data.accidentHistory ?? null},
@@ -399,6 +667,10 @@ export const updateDealerCar = createServerFn({ method: "POST" })
     updateCarSchema.parse(input),
   )
   .handler(async ({ data, context }) => {
+    if (data.brokerWholesalePrice > data.sellingPrice)
+      throw new Error(
+        "Wholesale price cannot exceed the retail listing price.",
+      );
     const actor = principal(context);
     return withRailwayTransaction(actor, async (transaction) => {
       const dealerId = await resolveCurrentDealerId(
@@ -412,13 +684,37 @@ export const updateDealerCar = createServerFn({ method: "POST" })
         "YARD_MANAGER",
       ]);
 
+      const [dealerPlan] = await transaction<
+        { plan_tier: PlanTier; scheduled_plan_tier: PlanTier | null }[]
+      >`
+        select plan_tier, scheduled_plan_tier from dealers
+        where id = ${dealerId} for update
+      `;
+      if (!dealerPlan) throw new Error("Yard not found.");
+      const plan = billingPlan(
+        dealerPlan.scheduled_plan_tier ?? dealerPlan.plan_tier,
+      );
+      if (data.videoUrl && !plan.allowVideoUrl) {
+        const [existingCar] = await transaction<{ video_url: string | null }[]>`
+          select video_url from cars
+          where id = ${data.carId} and dealer_id = ${dealerId}
+        `;
+        if (existingCar?.video_url !== data.videoUrl)
+          rejectPlanLimit(
+            "Vehicle video links are available on Pro Yard and Enterprise.",
+          );
+      }
+
+      const stage = await requireYardStage(transaction, dealerId, data.stageId);
+
       const [car] = await transaction<{ id: string }[]>`
         update cars
         set brand = ${data.brand},
           model = ${data.model},
           chassis_number = ${data.chassisNumber},
           selling_price = ${data.sellingPrice},
-          status_badge = ${data.statusBadge},
+          stage_id = ${stage.id},
+          is_published = ${stage.is_public},
           year = ${data.year},
           mileage_km = ${data.mileageKm},
           engine_cc = ${data.engineCc},
@@ -430,7 +726,9 @@ export const updateDealerCar = createServerFn({ method: "POST" })
           booking_deposit_ksh = ${data.bookingDepositKsh},
           eta_date = ${data.etaDate},
           images = ${data.images},
+          video_url = ${data.videoUrl},
           description = ${data.description},
+          bay_location = ${data.bayLocation},
           source_country = ${data.sourceCountry},
           source_seller = ${data.sourceSeller},
           title_status = ${data.titleStatus},
@@ -443,6 +741,7 @@ export const updateDealerCar = createServerFn({ method: "POST" })
           updated_at = now()
         where id = ${data.carId}
           and dealer_id = ${dealerId}
+          and deleted_at is null
           and not exists (
             select 1 from vehicle_sales vs where vs.car_id = cars.id
           )
@@ -470,6 +769,265 @@ export const updateDealerCar = createServerFn({ method: "POST" })
         where car_id = ${car.id} and yard_id = ${dealerId}
       `;
 
+      return { carId: car.id };
+    });
+  });
+
+async function ownerYardId(
+  transaction: TransactionSql,
+  userId: string,
+): Promise<string> {
+  const yardId = await resolveCurrentDealerId(transaction, userId, undefined, [
+    "OWNER",
+  ]);
+  await assertDealerWorker(transaction, yardId, userId, ["OWNER"]);
+  return yardId;
+}
+
+export const createYardStage = createServerFn({ method: "POST" })
+  .middleware([requireRailwayAuth, requireRailwaySystemActiveMiddleware])
+  .inputValidator((input: z.input<typeof createYardStageSchema>) =>
+    createYardStageSchema.parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const actor = principal(context);
+    return withRailwayTransaction(actor, async (transaction) => {
+      const yardId = await ownerYardId(transaction, actor.userId);
+      await assertUniqueStageName(transaction, yardId, data.name, null);
+      const [stage] = await transaction<{ id: string }[]>`
+        insert into yard_stages (yard_id, name, position, is_public, is_available)
+        select ${yardId}, ${data.name},
+          coalesce(max(position), 0) + 1, ${data.isPublic}, ${data.isAvailable}
+        from yard_stages where yard_id = ${yardId}
+        returning id
+      `;
+      if (!stage) throw new Error("Could not save the stage.");
+      return { stageId: stage.id };
+    });
+  });
+
+export const updateCustomerDepositSettings = createServerFn({ method: "POST" })
+  .middleware([requireRailwayAuth, requireRailwaySystemActiveMiddleware])
+  .inputValidator((input: z.input<typeof customerDepositSettingsSchema>) =>
+    customerDepositSettingsSchema.parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const actor = principal(context);
+    return withRailwayTransaction(actor, async (transaction) => {
+      const yardId = await ownerYardId(transaction, actor.userId);
+      await transaction`
+        update dealers
+        set deposit_enabled = ${data.depositEnabled},
+          deposit_amount_kes = ${data.depositAmountKsh},
+          payment_method = ${data.paymentMethod},
+          payment_number = ${data.paymentNumber},
+          payment_account = ${data.paymentAccount},
+          payment_account_name = ${data.paymentAccountName},
+          updated_at = now()
+        where id = ${yardId}
+      `;
+      return { yardId };
+    });
+  });
+
+export const updateYardCustomDomain = createServerFn({ method: "POST" })
+  .middleware([requireRailwayAuth, requireRailwaySystemActiveMiddleware])
+  .inputValidator((input: z.input<typeof customDomainSchema>) =>
+    customDomainSchema.parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const actor = principal(context);
+    return withRailwayTransaction(actor, async (transaction) => {
+      const yardId = await ownerYardId(transaction, actor.userId);
+      const [dealer] = await transaction<
+        { plan_tier: PlanTier; scheduled_plan_tier: PlanTier | null }[]
+      >`
+        select plan_tier, scheduled_plan_tier from dealers
+        where id = ${yardId} for update
+      `;
+      if (!dealer) throw new Error("Yard not found.");
+      const plan = billingPlan(dealer.scheduled_plan_tier ?? dealer.plan_tier);
+      if (data.customDomain && !plan.allowCustomDomain)
+        rejectPlanLimit("Custom domains are available on Enterprise.");
+
+      await transaction`
+        update dealers
+        set custom_domain = ${data.customDomain},
+          custom_domain_verified = case
+            when custom_domain is distinct from ${data.customDomain} then false
+            else custom_domain_verified
+          end,
+          updated_at = now()
+        where id = ${yardId}
+      `;
+      return { yardId, customDomain: data.customDomain };
+    });
+  });
+
+export const updateYardStage = createServerFn({ method: "POST" })
+  .middleware([requireRailwayAuth, requireRailwaySystemActiveMiddleware])
+  .inputValidator((input: z.input<typeof updateYardStageSchema>) =>
+    updateYardStageSchema.parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const actor = principal(context);
+    return withRailwayTransaction(actor, async (transaction) => {
+      const yardId = await ownerYardId(transaction, actor.userId);
+      await requireYardStage(transaction, yardId, data.stageId);
+      await assertUniqueStageName(transaction, yardId, data.name, data.stageId);
+      await transaction`
+        update yard_stages
+        set name = ${data.name}, is_public = ${data.isPublic},
+          is_available = ${data.isAvailable}
+        where id = ${data.stageId} and yard_id = ${yardId}
+      `;
+      // Cars follow their stage's marketplace visibility.
+      await transaction`
+        update cars
+        set is_published = ${data.isPublic}, updated_at = now()
+        where stage_id = ${data.stageId}
+          and dealer_id = ${yardId}
+          and deleted_at is null
+          and not exists (select 1 from vehicle_sales vs where vs.car_id = cars.id)
+      `;
+      return { stageId: data.stageId };
+    });
+  });
+
+export const moveYardStage = createServerFn({ method: "POST" })
+  .middleware([requireRailwayAuth, requireRailwaySystemActiveMiddleware])
+  .inputValidator((input: z.input<typeof moveYardStageSchema>) =>
+    moveYardStageSchema.parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const actor = principal(context);
+    return withRailwayTransaction(actor, async (transaction) => {
+      const yardId = await ownerYardId(transaction, actor.userId);
+      const stages = await transaction<{ id: string }[]>`
+        select id from yard_stages where yard_id = ${yardId}
+        order by position, created_at, id for update
+      `;
+      const ordered = stages.map((stage) => stage.id);
+      const index = ordered.indexOf(data.stageId);
+      if (index < 0) throw new Error("Stage not found in your yard.");
+      const target = data.direction === "up" ? index - 1 : index + 1;
+      const moved = ordered[index];
+      const displaced = ordered[target];
+      if (moved !== undefined && displaced !== undefined) {
+        ordered[index] = displaced;
+        ordered[target] = moved;
+      }
+      for (const [position, id] of ordered.entries()) {
+        await transaction`
+          update yard_stages set position = ${position + 1}
+          where id = ${id} and yard_id = ${yardId}
+        `;
+      }
+      return { moved: true };
+    });
+  });
+
+export const deleteYardStage = createServerFn({ method: "POST" })
+  .middleware([requireRailwayAuth, requireRailwaySystemActiveMiddleware])
+  .inputValidator((input: z.input<typeof deleteYardStageSchema>) =>
+    deleteYardStageSchema.parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const actor = principal(context);
+    return withRailwayTransaction(actor, async (transaction) => {
+      const yardId = await ownerYardId(transaction, actor.userId);
+      if (data.stageId === data.moveCarsToStageId)
+        throw new Error("Choose a different stage to move the cars to.");
+      await requireYardStage(transaction, yardId, data.stageId);
+      const target = await requireYardStage(
+        transaction,
+        yardId,
+        data.moveCarsToStageId,
+      );
+      await transaction`
+        update cars
+        set stage_id = ${target.id},
+          is_published = case
+            when deleted_at is null
+              and not exists (select 1 from vehicle_sales vs where vs.car_id = cars.id)
+            then ${target.is_public}
+            else is_published
+          end,
+          updated_at = now()
+        where stage_id = ${data.stageId} and dealer_id = ${yardId}
+      `;
+      await transaction`
+        delete from yard_stages where id = ${data.stageId} and yard_id = ${yardId}
+      `;
+      return { deleted: true };
+    });
+  });
+
+export const moveVehicleStage = createServerFn({ method: "POST" })
+  .middleware([requireRailwayAuth, requireRailwaySystemActiveMiddleware])
+  .inputValidator((input: z.input<typeof moveVehicleStageSchema>) =>
+    moveVehicleStageSchema.parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const actor = principal(context);
+    return withRailwayTransaction(actor, async (transaction) => {
+      const yardId = await resolveCurrentDealerId(
+        transaction,
+        actor.userId,
+        undefined,
+        ["OWNER", "YARD_MANAGER"],
+      );
+      await assertDealerWorker(transaction, yardId, actor.userId, [
+        "OWNER",
+        "YARD_MANAGER",
+      ]);
+      const stage = await requireYardStage(transaction, yardId, data.stageId);
+      const [car] = await transaction<{ id: string }[]>`
+        update cars
+        set stage_id = ${stage.id}, is_published = ${stage.is_public},
+          updated_at = now()
+        where id = ${data.carId}
+          and dealer_id = ${yardId}
+          and deleted_at is null
+          and not exists (select 1 from vehicle_sales vs where vs.car_id = cars.id)
+        returning id
+      `;
+      if (!car)
+        throw new Error(
+          "Vehicle not found in your yard or it has already been sold.",
+        );
+      return { carId: car.id };
+    });
+  });
+
+export const deleteDealerVehicle = createServerFn({ method: "POST" })
+  .middleware([requireRailwayAuth, requireRailwaySystemActiveMiddleware])
+  .inputValidator((input: z.input<typeof deleteVehicleSchema>) =>
+    deleteVehicleSchema.parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const actor = principal(context);
+    return withRailwayTransaction(actor, async (transaction) => {
+      const yardId = await resolveCurrentDealerId(
+        transaction,
+        actor.userId,
+        undefined,
+        ["OWNER", "YARD_MANAGER"],
+      );
+      await assertDealerWorker(transaction, yardId, actor.userId, [
+        "OWNER",
+        "YARD_MANAGER",
+      ]);
+      // Soft delete: completed sales, commissions and deposits keep their vehicle record.
+      const [car] = await transaction<{ id: string }[]>`
+        update cars
+        set deleted_at = now(), is_published = false, updated_at = now()
+        where id = ${data.carId}
+          and dealer_id = ${yardId}
+          and deleted_at is null
+        returning id
+      `;
+      if (!car) throw new Error("Vehicle not found in your yard.");
       return { carId: car.id };
     });
   });
@@ -506,13 +1064,16 @@ export const deleteVehicleImageUploads = createServerFn({ method: "POST" })
 
 export const getBrokerDashboard = createServerFn({ method: "GET" })
   .middleware([requireRailwayAuth, requireRailwaySystemActiveMiddleware])
-  .handler(async ({ context }) => {
+  .inputValidator((input: z.input<typeof getBrokerDashboardSchema>) =>
+    getBrokerDashboardSchema.parse(input),
+  )
+  .handler(async ({ data, context }) => {
     const actor = principal(context);
     return withRailwayTransaction(actor, async (transaction) => {
       const dealerId = await resolveCurrentDealerId(
         transaction,
         actor.userId,
-        undefined,
+        data.yardId,
         ["BROKER"],
       );
       const worker = await assertDealerWorker(
@@ -521,10 +1082,34 @@ export const getBrokerDashboard = createServerFn({ method: "GET" })
         actor.userId,
         ["BROKER"],
       );
-      const [yard] = await transaction<{ slug: string }[]>`
-        select slug from dealers where id = ${dealerId}
+      const [yard] = await transaction<
+        {
+          id: string;
+          slug: string;
+          name: string;
+          plan_tier: PlanTier;
+          scheduled_plan_tier: PlanTier | null;
+        }[]
+      >`
+        select id, slug, showroom_name as name, plan_tier,
+          scheduled_plan_tier from dealers where id = ${dealerId}
       `;
       if (!yard) throw new Error("The assigned car yard could not be found.");
+      const effectiveTier = yard.scheduled_plan_tier ?? yard.plan_tier;
+      const yards = await transaction<
+        { id: string; slug: string; name: string }[]
+      >`
+        select d.id, d.slug, d.showroom_name as name
+        from workers w
+        join dealers d on d.id = w.dealer_id
+        where w.auth_user_id = ${actor.userId}
+          and w.is_active
+          and w.workspace_role = 'BROKER'
+          and d.is_active
+          and d.subscription_status in ('trial', 'active')
+          and coalesce(d.current_period_end, d.subscription_expires_at) > now()
+        order by d.showroom_name, d.slug
+      `;
 
       const cars = await transaction<
         {
@@ -533,22 +1118,40 @@ export const getBrokerDashboard = createServerFn({ method: "GET" })
           model: string;
           year: number;
           selling_price: string;
-          status_badge: "PURCHASED" | "ON_OCEAN" | "PORT_CLEARING" | "IN_YARD";
+          stage_name: string;
+          is_available: boolean;
+          mileage_km: number;
+          transmission: string;
+          fuel: string;
+          eta_date: string | null;
+          images: string[];
+          is_reserved: boolean;
+          sold_at: string | null;
           wholesale_price: string;
           broker_commission_rate_percent: string;
         }[]
       >`
           select c.id, c.brand, c.model, c.year, c.selling_price::text,
-            c.status_badge, tp.wholesale_price::text,
+            s.name as stage_name, s.is_available, c.mileage_km,
+            c.transmission, c.fuel, c.eta_date::text, c.images,
+            exists (
+              select 1 from yard_held_car_ids(c.dealer_id) as held(car_id)
+              where held.car_id = c.id
+            ) as is_reserved,
+            vs.sold_at::text,
+            tp.wholesale_price::text,
             tp.broker_commission_rate_percent::text
           from cars c
+          join yard_stages s on s.id = c.stage_id and s.yard_id = c.dealer_id
           join vehicle_trade_pricing tp on tp.car_id = c.id and tp.yard_id = c.dealer_id
+          left join vehicle_sales vs on vs.car_id = c.id
           where c.dealer_id = ${dealerId}
-            and c.is_published
-            and not exists (
-              select 1 from vehicle_sales vs where vs.car_id = c.id
+            and tp.wholesale_price > 0
+            and (
+              (c.is_published and not car_is_sold(c.id))
+              or (vs.sold_at is not null and vs.sold_at >= now() - interval '7 days')
             )
-          order by c.created_at desc
+          order by vs.sold_at desc nulls last, c.created_at desc
           limit 100
         `;
 
@@ -558,7 +1161,13 @@ export const getBrokerDashboard = createServerFn({ method: "GET" })
           car_id: string;
           customer_name: string;
           customer_phone: string;
-          status: "NEW" | "CONTACTED" | "CONVERTED" | "LOST";
+          status:
+            | "NEW"
+            | "CONTACTED"
+            | "VIEWING_SCHEDULED"
+            | "NEGOTIATING"
+            | "SOLD"
+            | "LOST";
           created_at: string;
           brand: string;
           model: string;
@@ -581,13 +1190,15 @@ export const getBrokerDashboard = createServerFn({ method: "GET" })
           commission_rate_percent: string;
           commission_amount: string;
           sold_at: string;
+          broker_commission_paid_at: string | null;
           brand: string;
           model: string;
           year: number;
         }[]
       >`
           select vs.id, vs.final_sale_price::text, vs.commission_rate_percent::text,
-            vs.commission_amount::text, vs.sold_at::text, c.brand, c.model, c.year
+            vs.commission_amount::text, vs.sold_at::text,
+            vs.broker_commission_paid_at::text, c.brand, c.model, c.year
           from vehicle_sales vs
           join cars c on c.id = vs.car_id
           where vs.broker_worker_id = ${worker.id}
@@ -615,6 +1226,10 @@ export const getBrokerDashboard = createServerFn({ method: "GET" })
         brokerWorkerId: worker.id,
         dealerId,
         yardSlug: yard.slug,
+        yardName: yard.name,
+        planTier: effectiveTier,
+        allowAutoVideoReel: billingPlan(effectiveTier).allowAutoVideoReel,
+        yards,
         cars,
         leads,
         commissions,
@@ -635,7 +1250,7 @@ export const submitBrokerLead = createServerFn({ method: "POST" })
       const dealerId = await resolveCurrentDealerId(
         transaction,
         actor.userId,
-        undefined,
+        data.yardId,
         ["BROKER"],
       );
       const worker = await assertDealerWorker(
@@ -644,6 +1259,9 @@ export const submitBrokerLead = createServerFn({ method: "POST" })
         actor.userId,
         ["BROKER"],
       );
+      const [dealerPlan] = await transaction<{ plan_tier: PlanTier }[]>`
+        select plan_tier from dealers where id = ${dealerId}
+      `;
       const [lead] = await transaction<{ id: string }[]>`
           insert into broker_leads (
             yard_id, car_id, salesperson_worker_id, customer_name, customer_phone
@@ -654,6 +1272,7 @@ export const submitBrokerLead = createServerFn({ method: "POST" })
           join vehicle_trade_pricing tp
             on tp.car_id = c.id and tp.yard_id = c.dealer_id
           where c.id = ${data.carId}
+            and tp.wholesale_price > 0
             and c.dealer_id = ${dealerId}
             and c.is_published
             and not exists (
@@ -669,6 +1288,107 @@ export const submitBrokerLead = createServerFn({ method: "POST" })
     });
   });
 
+export const updateBrokerLeadStatus = createServerFn({ method: "POST" })
+  .middleware([requireRailwayAuth, requireRailwaySystemActiveMiddleware])
+  .inputValidator((input: z.input<typeof updateBrokerLeadStatusSchema>) =>
+    updateBrokerLeadStatusSchema.parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const actor = principal(context);
+    return withRailwayTransaction(actor, async (transaction) => {
+      const dealerId = await resolveCurrentDealerId(
+        transaction,
+        actor.userId,
+        undefined,
+        ["OWNER", "YARD_MANAGER"],
+      );
+      await assertDealerWorker(transaction, dealerId, actor.userId, [
+        "OWNER",
+        "YARD_MANAGER",
+      ]);
+      const [lead] = await transaction<{ id: string }[]>`
+        update broker_leads
+        set status = ${data.status}
+        where id = ${data.leadId} and yard_id = ${dealerId}
+        returning id
+      `;
+      if (!lead)
+        throw new Error("Lead not found or no longer belongs to this yard.");
+      return { leadId: lead.id, status: data.status };
+    });
+  });
+
+async function insertCompletedSale(
+  transaction: TransactionSql,
+  input: {
+    dealerId: string;
+    recordedByWorkerId: string;
+    carId: string;
+    brokerWorkerId: string | null;
+    salespersonWorkerId: string | null;
+    finalSalePrice: number;
+    allowPreOrder: boolean;
+  },
+) {
+  const [target] = await transaction<{ is_available: boolean }[]>`
+    select s.is_available
+    from cars c
+    join yard_stages s on s.id = c.stage_id and s.yard_id = c.dealer_id
+    where c.id = ${input.carId} and c.dealer_id = ${input.dealerId}
+      and c.deleted_at is null
+  `;
+  if (!target)
+    throw new Error(
+      "Vehicle not found or a completed sale is already recorded.",
+    );
+  if (!target.is_available && !input.allowPreOrder)
+    throw new Error(
+      "This vehicle has not reached the yard yet. Confirm it as a pre-order sale to record it.",
+    );
+
+  const [sale] = await transaction<
+    {
+      id: string;
+      commission_amount: string;
+      commission_rate_percent: string;
+    }[]
+  >`
+    insert into vehicle_sales (
+      yard_id, car_id, broker_worker_id, salesperson_worker_id,
+      recorded_by_worker_id, final_sale_price
+    )
+    select c.dealer_id, c.id, ${input.brokerWorkerId},
+      ${input.salespersonWorkerId}, ${input.recordedByWorkerId},
+      ${input.finalSalePrice}
+    from cars c
+    where c.id = ${input.carId}
+      and c.dealer_id = ${input.dealerId}
+      and c.deleted_at is null
+      and not exists (
+        select 1 from vehicle_sales existing where existing.car_id = c.id
+      )
+    returning id, commission_amount::text, commission_rate_percent::text
+  `;
+  if (!sale)
+    throw new Error(
+      "Vehicle not found or a completed sale is already recorded.",
+    );
+
+  const [car] = await transaction<{ id: string }[]>`
+    update cars
+    set is_published = false, updated_at = now()
+    where id = ${input.carId} and dealer_id = ${input.dealerId}
+    returning id
+  `;
+  if (!car) throw new Error("Could not mark the sold vehicle unavailable.");
+
+  return {
+    saleId: sale.id,
+    commissionAmountKsh: Number(sale.commission_amount),
+    commissionRatePercent: Number(sale.commission_rate_percent),
+  };
+}
+
 export const recordCompletedVehicleSale = createServerFn({ method: "POST" })
   .middleware([requireRailwayAuth, requireRailwaySystemActiveMiddleware])
   .inputValidator((input: z.input<typeof recordVehicleSaleSchema>) =>
@@ -681,61 +1401,584 @@ export const recordCompletedVehicleSale = createServerFn({ method: "POST" })
         transaction,
         actor.userId,
         undefined,
-        ["OWNER", "YARD_MANAGER", "SALESPERSON"],
+        ["OWNER", "YARD_MANAGER"],
       );
       const worker = await assertDealerWorker(
         transaction,
         dealerId,
         actor.userId,
-        ["OWNER", "YARD_MANAGER", "SALESPERSON"],
+        ["OWNER", "YARD_MANAGER"],
       );
-      const [sale] = await transaction<
+      return insertCompletedSale(transaction, {
+        dealerId,
+        recordedByWorkerId: worker.id,
+        carId: data.carId,
+        brokerWorkerId: data.brokerWorkerId,
+        salespersonWorkerId: data.salespersonWorkerId,
+        finalSalePrice: data.finalSalePrice,
+        allowPreOrder: data.allowPreOrder,
+      });
+    });
+  });
+export const getSalespersonDashboard = createServerFn({ method: "GET" })
+  .middleware([requireRailwayAuth, requireRailwaySystemActiveMiddleware])
+  .inputValidator((input: z.input<typeof getSalespersonDashboardSchema>) =>
+    getSalespersonDashboardSchema.parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const actor = principal(context);
+    return withRailwayTransaction(actor, async (transaction) => {
+      const dealerId = await resolveCurrentDealerId(
+        transaction,
+        actor.userId,
+        data.yardId,
+        ["SALESPERSON"],
+      );
+      const worker = await assertDealerWorker(
+        transaction,
+        dealerId,
+        actor.userId,
+        ["SALESPERSON"],
+      );
+
+      const [dealer] = await transaction<
+        { showroom_name: string; slug: string }[]
+      >`select showroom_name, slug from dealers where id = ${dealerId}`;
+      if (!dealer) throw new Error("The assigned car yard could not be found.");
+      const [self] = await transaction<
+        { full_name: string; commission_rate_percent: string }[]
+      >`
+        select full_name, commission_rate_percent::text
+        from workers where id = ${worker.id}
+      `;
+      if (!self) throw new Error("Your worker account could not be found.");
+
+      // Selling-side fields only: no import costs, wholesale pricing or chassis data.
+      const cars = await transaction<
         {
           id: string;
-          commission_amount: string;
-          commission_rate_percent: string;
+          brand: string;
+          model: string;
+          year: number;
+          selling_price: string;
+          mileage_km: number;
+          engine_cc: number | null;
+          transmission: string;
+          fuel: string;
+          color: string | null;
+          body_type: string | null;
+          drive: string | null;
+          bay_location: string | null;
+          eta_date: string | null;
+          image: string | null;
+          stage_name: string;
+          is_available: boolean;
         }[]
       >`
-          insert into vehicle_sales (
-            yard_id, car_id, broker_worker_id, recorded_by_worker_id, final_sale_price
-          )
-          select c.dealer_id, c.id, ${data.brokerWorkerId}, ${worker.id},
-            ${data.finalSalePrice}
-          from cars c
-          where c.id = ${data.carId}
-            and c.dealer_id = ${dealerId}
-            and not exists (
-              select 1 from vehicle_sales existing where existing.car_id = c.id
-            )
-          returning id, commission_amount::text, commission_rate_percent::text
-        `;
-      if (!sale)
-        throw new Error(
-          "Vehicle not found or a completed sale is already recorded.",
-        );
+        select c.id, c.brand, c.model, c.year, c.selling_price::text,
+          c.mileage_km, c.engine_cc, c.transmission, c.fuel, c.color,
+          c.body_type, c.drive, c.bay_location, c.eta_date::text,
+          c.images[1] as image, s.name as stage_name, s.is_available
+        from cars c
+        join yard_stages s on s.id = c.stage_id and s.yard_id = c.dealer_id
+        where c.dealer_id = ${dealerId}
+          and c.deleted_at is null
+          and s.is_public
+          and not car_is_sold(c.id)
+        order by s.is_available desc, s.position, c.created_at desc
+        limit 200
+      `;
+      const held = await transaction<{ car_id: string }[]>`
+        select yard_held_car_ids(${dealerId}) as car_id
+      `;
+      const brokers = await transaction<{ id: string; full_name: string }[]>`
+        select id, full_name from workers
+        where dealer_id = ${dealerId} and workspace_role = 'BROKER' and is_active
+        order by full_name
+      `;
 
-      const [car] = await transaction<{ id: string }[]>`
-          update cars
-          set is_published = false, updated_at = now()
-          where id = ${data.carId} and dealer_id = ${dealerId}
-          returning id
-        `;
-      if (!car) throw new Error("Could not mark the sold vehicle unavailable.");
+      const deals = await transaction<
+        {
+          id: string;
+          client_name: string;
+          client_phone: string;
+          agreed_price: string;
+          payment_method: DealPaymentMethod;
+          status: DealStatus;
+          rejection_reason: string | null;
+          created_at: string;
+          brand: string;
+          model: string;
+          year: number;
+          broker_name: string | null;
+        }[]
+      >`
+        select d.id, d.client_name, d.client_phone, d.agreed_price::text,
+          d.payment_method, d.status, d.rejection_reason, d.created_at::text,
+          c.brand, c.model, c.year, b.full_name as broker_name
+        from vehicle_deals d
+        join cars c on c.id = d.car_id
+        left join workers b on b.id = d.broker_worker_id
+        where d.salesperson_worker_id = ${worker.id}
+        order by d.created_at desc
+        limit 100
+      `;
+      const leads = await transaction<
+        {
+          id: string;
+          client_name: string;
+          client_phone: string | null;
+          note: string | null;
+          status: LeadStatus;
+          car_id: string | null;
+          created_at: string;
+          brand: string | null;
+          model: string | null;
+          year: number | null;
+        }[]
+      >`
+        select l.id, l.client_name, l.client_phone, l.note, l.status, l.car_id,
+          l.created_at::text, c.brand, c.model, c.year
+        from walk_in_leads l
+        left join cars c on c.id = l.car_id
+        where l.salesperson_worker_id = ${worker.id}
+        order by l.created_at desc
+        limit 100
+      `;
+
+      // Strictly this salesperson's own sales; broker commission is not shown to them.
+      const sales = await transaction<
+        {
+          id: string;
+          final_sale_price: string;
+          salesperson_commission_rate_percent: string;
+          salesperson_commission_amount: string;
+          salesperson_commission_paid_at: string | null;
+          sold_at: string;
+          brand: string;
+          model: string;
+          year: number;
+          broker_name: string | null;
+        }[]
+      >`
+        select vs.id, vs.final_sale_price::text,
+          vs.salesperson_commission_rate_percent::text,
+          vs.salesperson_commission_amount::text,
+          vs.salesperson_commission_paid_at::text, vs.sold_at::text,
+          c.brand, c.model, c.year, b.full_name as broker_name
+        from vehicle_sales vs
+        join cars c on c.id = vs.car_id
+        left join workers b on b.id = vs.broker_worker_id
+        where vs.salesperson_worker_id = ${worker.id}
+        order by vs.sold_at desc
+        limit 200
+      `;
+      const [totals] = await transaction<
+        { units: string; earned: string; pending: string }[]
+      >`
+        select count(*)::text as units,
+          coalesce(sum(salesperson_commission_amount), 0)::text as earned,
+          coalesce(sum(salesperson_commission_amount) filter (
+            where salesperson_commission_paid_at is null
+          ), 0)::text as pending
+        from vehicle_sales
+        where salesperson_worker_id = ${worker.id}
+      `;
+      if (!totals) throw new Error("Could not calculate your sales summary.");
+
+      const stages = await transaction<
+        { id: string; name: string; is_available: boolean }[]
+      >`
+        select id, name, is_available from yard_stages
+        where yard_id = ${dealerId} and is_public
+        order by position, created_at, id
+      `;
 
       return {
-        saleId: sale.id,
-        commissionAmountKsh: Number(sale.commission_amount),
-        commissionRatePercent: Number(sale.commission_rate_percent),
+        workerId: worker.id,
+        fullName: self.full_name,
+        commissionRatePercent: Number(self.commission_rate_percent),
+        yardName: dealer.showroom_name,
+        yardSlug: dealer.slug,
+        stages: [...stages],
+        cars: [...cars],
+        heldCarIds: held.map((row) => row.car_id),
+        brokers: [...brokers],
+        deals: [...deals],
+        leads: [...leads],
+        sales: [...sales],
+        summary: {
+          unitsSold: Number(totals.units),
+          commissionEarnedKsh: Number(totals.earned),
+          pendingPayoutKsh: Number(totals.pending),
+        },
       };
     });
   });
 
-const deactivateWorkerSchema = z.object({ dealerId: uuid, workerId: uuid });
-
-export const deactivateDealerWorker = createServerFn({ method: "POST" })
+export const submitVehicleDeal = createServerFn({ method: "POST" })
   .middleware([requireRailwayAuth, requireRailwaySystemActiveMiddleware])
-  .inputValidator((input: z.input<typeof deactivateWorkerSchema>) =>
-    deactivateWorkerSchema.parse(input),
+  .inputValidator((input: z.input<typeof submitDealSchema>) =>
+    submitDealSchema.parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const actor = principal(context);
+    return withRailwayTransaction(actor, async (transaction) => {
+      const dealerId = await resolveCurrentDealerId(
+        transaction,
+        actor.userId,
+        undefined,
+        ["SALESPERSON"],
+      );
+      const worker = await assertDealerWorker(
+        transaction,
+        dealerId,
+        actor.userId,
+        ["SALESPERSON"],
+      );
+      const [car] = await transaction<{ id: string }[]>`
+        select c.id
+        from cars c
+        join yard_stages s on s.id = c.stage_id and s.yard_id = c.dealer_id
+        where c.id = ${data.carId} and c.dealer_id = ${dealerId}
+          and c.deleted_at is null and s.is_public
+          and not car_is_sold(c.id)
+      `;
+      if (!car)
+        throw new Error("Vehicle not found or no longer available to sell.");
+
+      let deal: { id: string } | undefined;
+      try {
+        [deal] = await transaction<{ id: string }[]>`
+          insert into vehicle_deals (
+            yard_id, car_id, salesperson_worker_id, broker_worker_id,
+            client_name, client_phone, agreed_price, payment_method, note
+          ) values (
+            ${dealerId}, ${data.carId}, ${worker.id}, ${data.brokerWorkerId},
+            ${data.clientName}, ${data.clientPhone}, ${data.agreedPrice},
+            ${data.paymentMethod}, ${data.note}
+          )
+          returning id
+        `;
+      } catch (error) {
+        if ((error as { code?: string }).code === "23505")
+          throw new Error(
+            "This vehicle already has a deal waiting for manager approval.",
+          );
+        throw error;
+      }
+      if (!deal) throw new Error("Could not submit the deal.");
+
+      if (data.leadId)
+        await transaction`
+          update walk_in_leads
+          set status = 'CONVERTED', updated_at = now()
+          where id = ${data.leadId} and salesperson_worker_id = ${worker.id}
+        `;
+      return { dealId: deal.id };
+    });
+  });
+
+export const createWalkInLead = createServerFn({ method: "POST" })
+  .middleware([requireRailwayAuth, requireRailwaySystemActiveMiddleware])
+  .inputValidator((input: z.input<typeof createLeadSchema>) =>
+    createLeadSchema.parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const actor = principal(context);
+    return withRailwayTransaction(actor, async (transaction) => {
+      const dealerId = await resolveCurrentDealerId(
+        transaction,
+        actor.userId,
+        undefined,
+        ["SALESPERSON"],
+      );
+      const worker = await assertDealerWorker(
+        transaction,
+        dealerId,
+        actor.userId,
+        ["SALESPERSON"],
+      );
+      const [lead] = await transaction<{ id: string }[]>`
+        insert into walk_in_leads (
+          yard_id, salesperson_worker_id, client_name, client_phone, car_id, note
+        ) values (
+          ${dealerId}, ${worker.id}, ${data.clientName}, ${data.clientPhone},
+          ${data.carId}, ${data.note}
+        )
+        returning id
+      `;
+      if (!lead) throw new Error("Could not save the lead.");
+      return { leadId: lead.id };
+    });
+  });
+
+export const updateWalkInLeadStatus = createServerFn({ method: "POST" })
+  .middleware([requireRailwayAuth, requireRailwaySystemActiveMiddleware])
+  .inputValidator((input: z.input<typeof updateLeadSchema>) =>
+    updateLeadSchema.parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const actor = principal(context);
+    return withRailwayTransaction(actor, async (transaction) => {
+      const dealerId = await resolveCurrentDealerId(
+        transaction,
+        actor.userId,
+        undefined,
+        ["SALESPERSON"],
+      );
+      const worker = await assertDealerWorker(
+        transaction,
+        dealerId,
+        actor.userId,
+        ["SALESPERSON"],
+      );
+      const [lead] = await transaction<{ id: string }[]>`
+        update walk_in_leads
+        set status = ${data.status}, updated_at = now()
+        where id = ${data.leadId} and salesperson_worker_id = ${worker.id}
+        returning id
+      `;
+      if (!lead) throw new Error("Lead not found.");
+      return { leadId: lead.id };
+    });
+  });
+
+export const reviewVehicleDeal = createServerFn({ method: "POST" })
+  .middleware([requireRailwayAuth, requireRailwaySystemActiveMiddleware])
+  .inputValidator((input: z.input<typeof reviewDealSchema>) =>
+    reviewDealSchema.parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const actor = principal(context);
+    return withRailwayTransaction(actor, async (transaction) => {
+      const dealerId = await resolveCurrentDealerId(
+        transaction,
+        actor.userId,
+        undefined,
+        ["OWNER", "YARD_MANAGER"],
+      );
+      const reviewer = await assertDealerWorker(
+        transaction,
+        dealerId,
+        actor.userId,
+        ["OWNER", "YARD_MANAGER"],
+      );
+      const [deal] = await transaction<
+        {
+          id: string;
+          car_id: string;
+          status: DealStatus;
+          agreed_price: string;
+          salesperson_worker_id: string;
+          broker_worker_id: string | null;
+        }[]
+      >`
+        select id, car_id, status, agreed_price::text, salesperson_worker_id,
+          broker_worker_id
+        from vehicle_deals
+        where id = ${data.dealId} and yard_id = ${dealerId}
+          and status in ('PENDING', 'DEPOSIT_VERIFIED')
+        for update
+      `;
+      if (!deal)
+        throw new Error("This deal was not found or has already been decided.");
+
+      if (data.action === "verify_deposit") {
+        if (deal.status !== "PENDING")
+          throw new Error("The deposit has already been verified.");
+        await transaction`
+          update vehicle_deals
+          set status = 'DEPOSIT_VERIFIED', decided_by_worker_id = ${reviewer.id}
+          where id = ${deal.id}
+        `;
+        return { dealId: deal.id, status: "DEPOSIT_VERIFIED" as const };
+      }
+
+      if (data.action === "reject") {
+        await transaction`
+          update vehicle_deals
+          set status = 'REJECTED', rejection_reason = ${data.reason},
+            decided_by_worker_id = ${reviewer.id}, decided_at = now()
+          where id = ${deal.id}
+        `;
+        return { dealId: deal.id, status: "REJECTED" as const };
+      }
+
+      const sale = await insertCompletedSale(transaction, {
+        dealerId,
+        recordedByWorkerId: reviewer.id,
+        carId: deal.car_id,
+        brokerWorkerId: deal.broker_worker_id,
+        salespersonWorkerId: deal.salesperson_worker_id,
+        finalSalePrice: Number(deal.agreed_price),
+        // Approving is the manager's explicit confirmation, including pre-order sales.
+        allowPreOrder: true,
+      });
+      await transaction`
+        update vehicle_deals
+        set status = 'COMPLETED', sale_id = ${sale.saleId},
+          decided_by_worker_id = ${reviewer.id}, decided_at = now()
+        where id = ${deal.id}
+      `;
+      return { dealId: deal.id, status: "COMPLETED" as const, ...sale };
+    });
+  });
+
+export const reviewCustomerDepositReservation = createServerFn({
+  method: "POST",
+})
+  .middleware([requireRailwayAuth, requireRailwaySystemActiveMiddleware])
+  .inputValidator((input: z.input<typeof reviewCustomerDepositSchema>) =>
+    reviewCustomerDepositSchema.parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const actor = principal(context);
+    return withRailwayTransaction(actor, async (transaction) => {
+      const dealerId = await resolveCurrentDealerId(
+        transaction,
+        actor.userId,
+        undefined,
+        ["OWNER", "YARD_MANAGER"],
+      );
+      const reviewer = await assertDealerWorker(
+        transaction,
+        dealerId,
+        actor.userId,
+        ["OWNER", "YARD_MANAGER"],
+      );
+      const nextStatus = data.action === "verify" ? "reserved" : "rejected";
+      const [reservation] = await transaction<{ id: string }[]>`
+        update customer_deposit_reservations r
+        set status = ${nextStatus},
+          reviewed_by_worker_id = ${reviewer.id},
+          reviewed_at = now()
+        where r.id = ${data.reservationId}
+          and r.yard_id = ${dealerId}
+          and r.status = 'pending_verification'
+          and (
+            ${data.action} = 'reject'
+            or (
+              not exists (
+                select 1 from vehicle_sales vs where vs.car_id = r.car_id
+              )
+              and not public.car_has_open_vehicle_deal(r.car_id)
+            )
+          )
+        returning r.id
+      `;
+      if (!reservation)
+        throw new Error(
+          "This deposit proof was already reviewed, or its vehicle is no longer available.",
+        );
+      return { reservationId: reservation.id, status: nextStatus };
+    });
+  });
+
+export const markSalespersonCommissionPaid = createServerFn({ method: "POST" })
+  .middleware([requireRailwayAuth, requireRailwaySystemActiveMiddleware])
+  .inputValidator((input: z.input<typeof markCommissionPaidSchema>) =>
+    markCommissionPaidSchema.parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const actor = principal(context);
+    return withRailwayTransaction(actor, async (transaction) => {
+      const dealerId = await resolveCurrentDealerId(
+        transaction,
+        actor.userId,
+        undefined,
+        ["OWNER", "YARD_MANAGER"],
+      );
+      const worker = await assertDealerWorker(
+        transaction,
+        dealerId,
+        actor.userId,
+        ["OWNER", "YARD_MANAGER"],
+      );
+      const [sale] = await transaction<{ id: string }[]>`
+        update vehicle_sales
+        set salesperson_commission_paid_at = now(),
+          salesperson_commission_paid_by_worker_id = ${worker.id}
+        where id = ${data.saleId} and yard_id = ${dealerId}
+          and salesperson_worker_id is not null
+          and salesperson_commission_amount > 0
+          and salesperson_commission_paid_at is null
+        returning id
+      `;
+      if (!sale)
+        throw new Error(
+          "No unpaid salesperson commission found for this sale.",
+        );
+      return { saleId: sale.id };
+    });
+  });
+
+export const markBrokerCommissionPaid = createServerFn({ method: "POST" })
+  .middleware([requireRailwayAuth, requireRailwaySystemActiveMiddleware])
+  .inputValidator((input: z.input<typeof markCommissionPaidSchema>) =>
+    markCommissionPaidSchema.parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const actor = principal(context);
+    return withRailwayTransaction(actor, async (transaction) => {
+      const dealerId = await resolveCurrentDealerId(
+        transaction,
+        actor.userId,
+        undefined,
+        ["OWNER", "YARD_MANAGER"],
+      );
+      const worker = await assertDealerWorker(
+        transaction,
+        dealerId,
+        actor.userId,
+        ["OWNER", "YARD_MANAGER"],
+      );
+      const [sale] = await transaction<{ id: string }[]>`
+        update vehicle_sales
+        set broker_commission_paid_at = now(),
+          broker_commission_paid_by_worker_id = ${worker.id}
+        where id = ${data.saleId} and yard_id = ${dealerId}
+          and broker_worker_id is not null
+          and commission_amount > 0
+          and broker_commission_paid_at is null
+        returning id
+      `;
+      if (!sale)
+        throw new Error("No unpaid broker commission found for this sale.");
+      return { saleId: sale.id };
+    });
+  });
+
+export const setWorkerCommissionRate = createServerFn({ method: "POST" })
+  .middleware([requireRailwayAuth, requireRailwaySystemActiveMiddleware])
+  .inputValidator((input: z.input<typeof setCommissionRateSchema>) =>
+    setCommissionRateSchema.parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const actor = principal(context);
+    return withRailwayTransaction(actor, async (transaction) => {
+      const dealerId = await ownerYardId(transaction, actor.userId);
+      const [worker] = await transaction<{ id: string }[]>`
+        update workers
+        set commission_rate_percent = ${data.ratePercent}
+        where id = ${data.workerId} and dealer_id = ${dealerId}
+          and workspace_role = 'SALESPERSON'
+        returning id
+      `;
+      if (!worker) throw new Error("Salesperson not found in your yard.");
+      return { workerId: worker.id };
+    });
+  });
+const setDealerWorkerActiveSchema = z.object({
+  dealerId: uuid,
+  workerId: uuid,
+  isActive: z.boolean(),
+});
+
+export const setDealerWorkerActive = createServerFn({ method: "POST" })
+  .middleware([requireRailwayAuth, requireRailwaySystemActiveMiddleware])
+  .inputValidator((input: z.input<typeof setDealerWorkerActiveSchema>) =>
+    setDealerWorkerActiveSchema.parse(input),
   )
   .handler(async ({ data, context }) => {
     const actor = principal(context);
@@ -757,17 +2000,53 @@ export const deactivateDealerWorker = createServerFn({ method: "POST" })
         target.auth_user_id === actor.userId
       ) {
         throw new Error(
-          "Owners cannot deactivate themselves or another owner.",
+          "Owners cannot change their own access or another owner's access.",
         );
       }
 
+      if (data.isActive) {
+        const [dealerPlan] = await transaction<
+          {
+            plan_tier: PlanTier;
+            scheduled_plan_tier: PlanTier | null;
+          }[]
+        >`
+          select plan_tier, scheduled_plan_tier from dealers
+          where id = ${data.dealerId} for update
+        `;
+        if (!dealerPlan) throw new Error("Yard not found.");
+        const enforcedTier =
+          dealerPlan.scheduled_plan_tier ?? dealerPlan.plan_tier;
+        const limits = billingPlan(enforcedTier);
+        const limit =
+          target.workspace_role === "YARD_MANAGER"
+            ? limits.maxManagers
+            : target.workspace_role === "SALESPERSON"
+              ? limits.maxSalespeople
+              : target.workspace_role === "BROKER"
+                ? limits.maxBrokers
+                : null;
+        if (limit !== null) {
+          const [count] = await transaction<{ total: number }[]>`
+            select count(*)::integer as total from workers
+            where dealer_id = ${data.dealerId} and is_active
+              and workspace_role = ${target.workspace_role}
+              and id <> ${data.workerId}
+          `;
+          if ((count?.total ?? 0) >= limit)
+            rejectPlanLimit(
+              `The ${limits.name} plan allows ${limit} active ${target.workspace_role === "YARD_MANAGER" ? "manager" : target.workspace_role === "SALESPERSON" ? "salespeople" : "brokers"}.`,
+            );
+        }
+      }
+
       const [worker] = await transaction<{ id: string }[]>`
-        update workers set is_active = false
+        update workers set is_active = ${data.isActive}
         where id = ${data.workerId} and dealer_id = ${data.dealerId}
         returning id
       `;
-      if (!worker) throw new Error("Worker deactivation failed.");
-      return { workerId: worker.id, isActive: false };
+      if (!worker) throw new Error("Worker access status update failed.");
+      return { workerId: worker.id, isActive: data.isActive };
     });
   });
 
@@ -790,6 +2069,37 @@ export const createDealerWorker = createServerFn({ method: "POST" })
       await assertDealerWorker(transaction, data.dealerId, actor.userId, [
         "OWNER",
       ]);
+
+      const [dealerPlan] = await transaction<
+        {
+          plan_tier: PlanTier;
+          scheduled_plan_tier: PlanTier | null;
+        }[]
+      >`
+        select plan_tier, scheduled_plan_tier from dealers
+        where id = ${data.dealerId} for update
+      `;
+      if (!dealerPlan) throw new Error("Yard not found.");
+      const enforcedTier =
+        dealerPlan.scheduled_plan_tier ?? dealerPlan.plan_tier;
+      const plan = billingPlan(enforcedTier);
+      const roleLimit =
+        data.workspaceRole === "YARD_MANAGER"
+          ? plan.maxManagers
+          : data.workspaceRole === "SALESPERSON"
+            ? plan.maxSalespeople
+            : plan.maxBrokers;
+      if (roleLimit !== null) {
+        const [count] = await transaction<{ total: number }[]>`
+          select count(*)::integer as total from workers
+          where dealer_id = ${data.dealerId} and is_active
+            and workspace_role = ${data.workspaceRole}
+        `;
+        if ((count?.total ?? 0) >= roleLimit)
+          rejectPlanLimit(
+            `The ${plan.name} plan allows ${roleLimit} active ${data.workspaceRole === "YARD_MANAGER" ? "manager" : data.workspaceRole === "SALESPERSON" ? "salespeople" : "brokers"}.`,
+          );
+      }
 
       const [worker] = await transaction<{ id: string }[]>`
         insert into workers (dealer_id, full_name, email, workspace_role)
@@ -897,10 +2207,11 @@ export const recordSubscriptionPayment = createServerFn({ method: "POST" })
         const [dealer] = await transaction<{ id: string }[]>`
         update dealers
         set subscription_expires_at = greatest(subscription_expires_at, ${data.subscriptionExpiresAt}::timestamptz),
+            current_period_end = greatest(coalesce(current_period_end, subscription_expires_at), ${data.subscriptionExpiresAt}::timestamptz),
             subscription_status = case
               when greatest(subscription_expires_at, ${data.subscriptionExpiresAt}::timestamptz) > now()
-                then 'ACTIVE'::subscription_status
-              else 'EXPIRED'::subscription_status
+                then 'active'
+              else 'past_due'
             end
         where id = ${data.dealerId}
         returning id
@@ -914,9 +2225,7 @@ export const recordSubscriptionPayment = createServerFn({ method: "POST" })
 
 const dealerDashboardSchema = z.object({
   dealerId: uuid.optional(),
-  workspaceRole: z
-    .enum(["OWNER", "YARD_MANAGER", "SALESPERSON"])
-    .default("OWNER"),
+  workspaceRole: z.enum(["OWNER", "YARD_MANAGER"]).default("OWNER"),
 });
 
 export const getDealerDashboard = createServerFn({ method: "GET" })
@@ -946,11 +2255,24 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
         {
           showroom_name: string;
           slug: string;
+          plan_tier: PlanTier;
+          scheduled_plan_tier: PlanTier | null;
+          custom_domain: string | null;
+          deposit_enabled: boolean;
+          deposit_amount_kes: string | null;
+          payment_method: "paybill" | "till" | "pochi" | "phone";
+          payment_number: string;
+          payment_account: string | null;
+          payment_account_name: string;
         }[]
       >`
-        select showroom_name, slug from dealers where id = ${dealerId}
+        select showroom_name, slug, plan_tier, scheduled_plan_tier, custom_domain,
+          deposit_enabled, deposit_amount_kes::text,
+          payment_method, payment_number, payment_account, payment_account_name
+        from dealers where id = ${dealerId}
       `;
       if (!dealer) throw new Error("The assigned car yard could not be found.");
+      const effectiveTier = dealer.scheduled_plan_tier ?? dealer.plan_tier;
 
       const cars = await transaction<
         {
@@ -959,7 +2281,9 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
           model: string;
           year: number;
           selling_price: string;
-          status_badge: "PURCHASED" | "ON_OCEAN" | "PORT_CLEARING" | "IN_YARD";
+          stage_id: string;
+          stage_name: string;
+          bay_location: string | null;
           chassis_number: string | null;
           mileage_km: number;
           engine_cc: number | null;
@@ -971,7 +2295,9 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
           booking_deposit_ksh: string;
           eta_date: string | null;
           images: string[];
+          video_url: string | null;
           description: string | null;
+          is_reserved: boolean;
           cif_purchase_price: string;
           kra_import_duty: string;
           port_clearance_fees: string;
@@ -990,27 +2316,85 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
         }[]
       >`
       select c.id, c.brand, c.model, c.year, c.selling_price::text,
-        c.status_badge, c.chassis_number, c.mileage_km, c.engine_cc,
+        c.stage_id, s.name as stage_name, c.chassis_number, c.mileage_km, c.engine_cc,
         c.transmission, c.fuel, c.color, c.body_type, c.drive,
-        c.booking_deposit_ksh::text, c.eta_date::text, c.images, c.description,
+        c.booking_deposit_ksh::text, c.eta_date::text, c.images,
+        c.video_url, c.description,
+        (
+          exists (
+            select 1 from vehicle_deals vd
+            where vd.car_id = c.id and vd.yard_id = c.dealer_id
+              and vd.status in ('PENDING', 'DEPOSIT_VERIFIED')
+          )
+          or exists (
+            select 1 from customer_deposit_reservations r
+            where r.car_id = c.id and r.yard_id = c.dealer_id
+              and r.status = 'reserved'
+          )
+        ) as is_reserved,
         coalesce(ic.cif_purchase_price, 0)::text as cif_purchase_price,
         coalesce(ic.kra_import_duty, 0)::text as kra_import_duty,
         coalesce(ic.port_clearance_fees, 0)::text as port_clearance_fees,
         coalesce(ic.flatbed_transport, 0)::text as flatbed_transport,
         coalesce(tp.wholesale_price, 0)::text as broker_wholesale_price,
         coalesce(tp.broker_commission_rate_percent, 0)::text as broker_commission_rate_percent,
-        c.source_country, c.source_seller, c.title_status, c.logbook_number,
+        c.bay_location, c.source_country, c.source_seller, c.title_status, c.logbook_number,
         c.import_entry_number, c.condition_grade, c.accident_history,
         c.service_history, c.inspection_notes
       from cars c
+      join yard_stages s on s.id = c.stage_id and s.yard_id = c.dealer_id
       left join import_costs ic on ic.car_id = c.id and ic.dealer_id = c.dealer_id
       left join vehicle_trade_pricing tp on tp.car_id = c.id and tp.yard_id = c.dealer_id
       where c.dealer_id = ${dealerId}
+        and c.deleted_at is null
         and not exists (
           select 1 from vehicle_sales vs where vs.car_id = c.id
         )
       order by c.created_at desc
       limit 100
+    `;
+
+      const [activeInventory] = await transaction<
+        { active_vehicle_count: number }[]
+      >`
+      select count(*)::integer as active_vehicle_count
+      from cars c
+      join yard_stages s on s.id = c.stage_id and s.yard_id = c.dealer_id
+      where c.dealer_id = ${dealerId}
+        and c.deleted_at is null
+        and lower(s.name) <> 'sold'
+        and not exists (
+          select 1 from vehicle_sales vs where vs.car_id = c.id
+        )
+    `;
+      if (!activeInventory)
+        throw new Error("Could not calculate active vehicle usage.");
+
+      const stages = await transaction<
+        {
+          id: string;
+          name: string;
+          position: number;
+          is_public: boolean;
+          is_available: boolean;
+        }[]
+      >`
+      select id, name, position, is_public, is_available
+      from yard_stages
+      where yard_id = ${dealerId}
+      order by position, created_at, id
+    `;
+
+      // Names only, for crediting a sale.
+      const salespeople = await transaction<
+        { id: string; full_name: string; workspace_role: WorkspaceRole }[]
+      >`
+      select id, full_name, workspace_role
+      from workers
+      where dealer_id = ${dealerId}
+        and is_active
+        and workspace_role in ('OWNER', 'YARD_MANAGER', 'SALESPERSON')
+      order by full_name
     `;
 
       const staff = await transaction<
@@ -1021,9 +2405,11 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
           workspace_role: WorkspaceRole;
           is_active: boolean;
           auth_user_id: string | null;
+          commission_rate_percent: string;
         }[]
       >`
-      select id, full_name, email, workspace_role, is_active, auth_user_id
+      select id, full_name, email, workspace_role, is_active, auth_user_id,
+        commission_rate_percent::text
       from workers
       where dealer_id = ${dealerId}
         and (
@@ -1045,16 +2431,156 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
           year: number;
           broker_name: string | null;
           broker_email: string | null;
+          salesperson_name: string | null;
+          salesperson_commission_rate_percent: string;
+          salesperson_commission_amount: string;
+          salesperson_commission_paid_at: string | null;
+          broker_commission_paid_at: string | null;
         }[]
       >`
       select vs.id, vs.final_sale_price::text, vs.commission_rate_percent::text,
         vs.commission_amount::text, vs.sold_at::text, c.brand, c.model, c.year,
-        w.full_name as broker_name, w.email as broker_email
+        w.full_name as broker_name, w.email as broker_email,
+        sale_salesperson_name(vs.salesperson_worker_id, vs.yard_id) as salesperson_name,
+        vs.salesperson_commission_rate_percent::text,
+        vs.salesperson_commission_amount::text,
+        vs.salesperson_commission_paid_at::text,
+        vs.broker_commission_paid_at::text
       from vehicle_sales vs
       join cars c on c.id = vs.car_id
       left join workers w on w.id = vs.broker_worker_id
       where vs.yard_id = ${dealerId}
       order by vs.sold_at desc
+      limit 100
+    `;
+
+      const [ownerSummary] = await transaction<
+        {
+          total_capital_invested: string;
+          completed_sales_net_profit: string;
+        }[]
+      >`
+        select
+          coalesce((
+            select sum(ic.total_true_cost)
+            from cars c
+            left join import_costs ic
+              on ic.car_id = c.id and ic.dealer_id = c.dealer_id
+            where c.dealer_id = ${dealerId}
+              and c.deleted_at is null
+              and not exists (
+                select 1 from vehicle_sales vs where vs.car_id = c.id
+              )
+          ), 0)::text as total_capital_invested,
+          coalesce((
+            select sum(
+              vs.final_sale_price::numeric
+              - coalesce(ic.total_true_cost, 0)::numeric
+              - vs.commission_amount::numeric
+              - vs.salesperson_commission_amount::numeric
+            )
+            from vehicle_sales vs
+            left join import_costs ic
+              on ic.car_id = vs.car_id and ic.dealer_id = vs.yard_id
+            where vs.yard_id = ${dealerId}
+          ), 0)::text as completed_sales_net_profit
+      `;
+      if (!ownerSummary)
+        throw new Error("Could not calculate the owner dashboard totals.");
+
+      const deals = await transaction<
+        {
+          id: string;
+          car_id: string;
+          client_name: string;
+          client_phone: string;
+          agreed_price: string;
+          payment_method: DealPaymentMethod;
+          note: string | null;
+          status: DealStatus;
+          rejection_reason: string | null;
+          created_at: string;
+          decided_at: string | null;
+          brand: string;
+          model: string;
+          year: number;
+          list_price: string;
+          stage_name: string;
+          is_available: boolean;
+          salesperson_name: string | null;
+          broker_name: string | null;
+        }[]
+      >`
+      select d.id, d.car_id, d.client_name, d.client_phone, d.agreed_price::text,
+        d.payment_method, d.note, d.status, d.rejection_reason,
+        d.created_at::text, d.decided_at::text,
+        c.brand, c.model, c.year, c.selling_price::text as list_price,
+        s.name as stage_name, s.is_available,
+        sp.full_name as salesperson_name, b.full_name as broker_name
+      from vehicle_deals d
+      join cars c on c.id = d.car_id
+      join yard_stages s on s.id = c.stage_id and s.yard_id = c.dealer_id
+      left join workers sp on sp.id = d.salesperson_worker_id
+      left join workers b on b.id = d.broker_worker_id
+      where d.yard_id = ${dealerId}
+      order by (d.status in ('PENDING', 'DEPOSIT_VERIFIED')) desc, d.created_at desc
+      limit 100
+    `;
+
+      const depositReservations = await transaction<
+        {
+          id: string;
+          car_id: string;
+          client_name: string;
+          client_phone: string;
+          amount_sent_kes: string;
+          transaction_code: string;
+          status: "pending_verification" | "reserved" | "rejected";
+          created_at: string;
+          brand: string;
+          model: string;
+          year: number;
+          referral_name: string | null;
+        }[]
+      >`
+    select r.id, r.car_id, r.client_name, r.client_phone,
+      r.amount_sent_kes::text, r.transaction_code, r.status, r.created_at::text,
+      c.brand, c.model, c.year, w.full_name as referral_name
+    from customer_deposit_reservations r
+    join cars c on c.id = r.car_id
+    left join workers w on w.id = r.referral_worker_id
+    where r.yard_id = ${dealerId}
+    order by (r.status = 'pending_verification') desc, r.created_at desc
+    limit 100
+    `;
+
+      const brokerLeads = await transaction<
+        {
+          id: string;
+          customer_name: string;
+          customer_phone: string;
+          status:
+            | "NEW"
+            | "CONTACTED"
+            | "VIEWING_SCHEDULED"
+            | "NEGOTIATING"
+            | "SOLD"
+            | "LOST";
+          created_at: string;
+          brand: string;
+          model: string;
+          year: number;
+          broker_name: string;
+        }[]
+      >`
+      select l.id, l.customer_name, l.customer_phone, l.status,
+        l.created_at::text, c.brand, c.model, c.year,
+        w.full_name as broker_name
+      from broker_leads l
+      join cars c on c.id = l.car_id
+      join workers w on w.id = l.salesperson_worker_id
+      where l.yard_id = ${dealerId}
+      order by l.created_at desc
       limit 100
     `;
 
@@ -1071,8 +2597,29 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
         dealerId,
         yardName: dealer.showroom_name,
         yardSlug: dealer.slug,
+        planTier: effectiveTier,
+        customDomain: dealer.custom_domain,
+        activeVehicleCount: activeInventory.active_vehicle_count,
+        allowAutoVideoReel: billingPlan(effectiveTier).allowAutoVideoReel,
+        allowVideoUrl: billingPlan(effectiveTier).allowVideoUrl,
+        allowCustomDomain: billingPlan(effectiveTier).allowCustomDomain,
+        depositSettings: {
+          deposit_enabled: dealer.deposit_enabled,
+          deposit_amount_kes: dealer.deposit_amount_kes
+            ? Number(dealer.deposit_amount_kes)
+            : null,
+          payment_method: dealer.payment_method,
+          payment_number: dealer.payment_number,
+          payment_account: dealer.payment_account,
+          payment_account_name: dealer.payment_account_name,
+        },
         currentRole: worker.workspace_role,
         cars: [...cars],
+        stages: [...stages],
+        salespeople: [...salespeople],
+        deals: [...deals],
+        depositReservations: [...depositReservations],
+        brokerLeads: [...brokerLeads],
         staff: staff.map(({ auth_user_id, ...member }) => ({
           ...member,
           login_status: loginStatuses
@@ -1081,6 +2628,7 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
             : null,
         })),
         sales: [...sales],
+        ownerSummary,
       };
     });
   });
@@ -1105,6 +2653,129 @@ export const linkAuthenticatedWorker = createServerFn({ method: "POST" })
       if (!result)
         throw new Error("Worker identity linking returned no result.");
       return { linkedWorkers: Number(result.linked_count) };
+    });
+  });
+
+export const submitPartnershipRequest = createServerFn({ method: "POST" })
+  .inputValidator((input: z.input<typeof partnershipRequestSchema>) =>
+    partnershipRequestSchema.parse(input),
+  )
+  .handler(async ({ data }) =>
+    withRailwayTransaction({}, async (transaction) => {
+      await transaction`
+        insert into partnership_requests (
+          request_type, full_name, email, phone, yard_name, location,
+          preferred_tier, notes
+        ) values (
+          ${data.requestType}, ${data.fullName}, ${data.email}, ${data.phone},
+          ${data.requestType === "yard_registration" ? data.yardName : null},
+          ${data.location},
+          ${data.requestType === "yard_registration" ? data.preferredTier : null},
+          ${data.notes}
+        )
+      `;
+      return { submitted: true };
+    }),
+  );
+
+export const resolveAuthenticatedPortalAccess = createServerFn({
+  method: "GET",
+})
+  .middleware([requireRailwayAuth, requireRailwaySystemActiveMiddleware])
+  .handler(async ({ context }) => {
+    const email =
+      typeof context.claims.email === "string"
+        ? context.claims.email.trim().toLowerCase()
+        : "";
+    const [platformAdmin] =
+      email && context.emailVerified
+        ? await getRailwayClient()`
+            select 1 as ok from platform_admins where email = ${email}
+          `
+        : [];
+    const actor = {
+      userId: uuid.parse(context.userId),
+      workerEmail: email || "unknown",
+    };
+
+    return withRailwayTransaction(actor, async (transaction) => {
+      if (email && context.emailVerified && !context.mustChangePassword) {
+        await transaction`select link_authenticated_worker_identity()`;
+      }
+
+      const yards = await transaction<
+        {
+          dealer_id: string;
+          yard_name: string;
+          slug: string;
+          workspace_role: WorkspaceRole;
+          subscription_locked: boolean;
+        }[]
+      >`
+        select dealer_id, yard_name, slug, workspace_role, subscription_locked
+        from current_yard_portals()
+        order by yard_name, slug, workspace_role
+      `;
+
+      const [application] = email
+        ? await transaction<{ status: string }[]>`
+            select status from partnership_requests
+            where email = ${email}
+            order by created_at desc
+            limit 1
+          `
+        : [];
+      return {
+        yards: yards.map((yard) => ({
+          dealerId: yard.dealer_id,
+          yardName: yard.yard_name,
+          slug: yard.slug,
+          role: yard.workspace_role,
+          subscriptionLocked: yard.subscription_locked,
+        })),
+        isDeveloper: Boolean(platformAdmin),
+        applicationStatus: application?.status ?? null,
+      };
+    });
+  });
+
+export const resolveYardPortalAccess = createServerFn({ method: "GET" })
+  .middleware([requireRailwayAuth, requireRailwaySystemActiveMiddleware])
+  .inputValidator((input: z.input<typeof resolveYardPortalSchema>) =>
+    resolveYardPortalSchema.parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const roles: Record<typeof data.role, WorkspaceRole> = {
+      owner: "OWNER",
+      manager: "YARD_MANAGER",
+      sales: "SALESPERSON",
+      broker: "BROKER",
+    };
+    const actor = principal(context);
+    return withRailwayTransaction(actor, async (transaction) => {
+      const [membership] = await transaction<
+        {
+          dealer_id: string;
+          workspace_role: WorkspaceRole;
+          yard_name: string;
+          subscription_locked: boolean;
+        }[]
+      >`
+        select dealer_id, workspace_role, yard_name, subscription_locked
+        from current_yard_portals()
+        where slug = ${data.slug} and workspace_role = ${roles[data.role]}
+        limit 1
+      `;
+      if (!membership)
+        throw new Error(
+          "No approved active yard access was found for this portal.",
+        );
+      return {
+        dealerId: membership.dealer_id,
+        role: membership.workspace_role,
+        yardName: membership.yard_name,
+        subscriptionLocked: membership.subscription_locked,
+      };
     });
   });
 
@@ -1264,7 +2935,7 @@ export const getDeveloperDashboard = createServerFn({ method: "GET" })
             slug: string;
             whatsapp_phone: string;
             is_active: boolean;
-            subscription_status: "ACTIVE" | "EXPIRED";
+            subscription_status: "trial" | "active" | "past_due" | "suspended";
             subscription_expires_at: string;
           }[]
         >`
@@ -1325,13 +2996,59 @@ export const getDeveloperDashboard = createServerFn({ method: "GET" })
         limit 200
       `;
 
+        const partnershipRequests = await transaction<
+          {
+            id: string;
+            request_type: string;
+            full_name: string;
+            email: string;
+            phone: string;
+            yard_name: string | null;
+            location: string | null;
+            preferred_tier: string | null;
+            notes: string | null;
+            status: string;
+            created_at: string;
+          }[]
+        >`
+          select id, request_type, full_name, email, phone, yard_name, location,
+            preferred_tier, notes, status, created_at::text
+          from partnership_requests
+          order by (status = 'pending') desc, created_at desc
+          limit 100
+        `;
+
         return {
           dealers: dealers.map((dealer) => ({
             ...dealer,
             workers: staffByDealer.get(dealer.id) ?? [],
           })),
           payments,
+          partnershipRequests,
         };
+      },
+    );
+  });
+
+export const updatePartnershipRequestStatus = createServerFn({ method: "POST" })
+  .middleware([requireRailwayAuth])
+  .inputValidator((input: z.input<typeof partnershipRequestStatusSchema>) =>
+    partnershipRequestStatusSchema.parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    await assertSuperAdmin(context);
+    const actor = principal(context);
+    return withRailwayTransaction(
+      { ...actor, superAdmin: true, allowMaintenance: true },
+      async (transaction) => {
+        const [request] = await transaction<{ id: string }[]>`
+          update partnership_requests
+          set status = ${data.status}
+          where id = ${data.requestId}
+          returning id
+        `;
+        if (!request) throw new Error("The application could not be found.");
+        return { requestId: request.id, status: data.status };
       },
     );
   });
@@ -1369,6 +3086,43 @@ export const setDealerAvailability = createServerFn({ method: "POST" })
         }
 
         return { dealerIds: updatedIds, active: data.active };
+      },
+    );
+  });
+
+const setDealerSubscriptionActiveSchema = z.object({
+  dealerId: uuid,
+  active: z.boolean(),
+});
+
+export const setDealerSubscriptionActive = createServerFn({ method: "POST" })
+  .middleware([requireRailwayAuth])
+  .inputValidator((input: z.input<typeof setDealerSubscriptionActiveSchema>) =>
+    setDealerSubscriptionActiveSchema.parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    await assertSuperAdmin(context);
+    const actor = principal(context);
+    return withRailwayTransaction(
+      { ...actor, superAdmin: true, allowMaintenance: true },
+      async (transaction) => {
+        const [dealer] = await transaction<{ id: string }[]>`
+          update dealers
+          set subscription_status = ${data.active ? "active" : "suspended"},
+            updated_at = now()
+          where id = ${data.dealerId}
+            and (
+              not ${data.active}
+              or coalesce(current_period_end, subscription_expires_at) > now()
+            )
+          returning id
+        `;
+        if (!dealer) {
+          throw new Error(
+            "An expired subscription can only be reactivated after payment.",
+          );
+        }
+        return { dealerId: dealer.id, active: data.active };
       },
     );
   });
@@ -1413,12 +3167,14 @@ export const createDealerAccount = createServerFn({ method: "POST" })
       async (transaction) => {
         const [dealer] = await transaction<{ id: string }[]>`
           insert into dealers (
-            showroom_name, location, subscription_status,
-            subscription_expires_at, slug, whatsapp_phone
+            showroom_name, location, plan_tier, subscription_status,
+            subscription_expires_at, current_period_end, slug, whatsapp_phone
           ) values (
             ${data.showroomName},
             ${data.location},
-            'ACTIVE',
+            ${DEFAULT_PLAN_TIER},
+            'trial',
+            ${data.subscriptionExpiresAt},
             ${data.subscriptionExpiresAt},
             ${data.slug},
             ${data.whatsappPhone}

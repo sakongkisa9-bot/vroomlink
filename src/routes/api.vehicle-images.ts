@@ -14,7 +14,12 @@ function json(body: unknown, status: number) {
 function matchesImageSignature(type: string, bytes: Uint8Array): boolean {
   if (type === "image/jpeg") return bytes[0] === 0xff && bytes[1] === 0xd8;
   if (type === "image/png")
-    return bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+    return (
+      bytes[0] === 0x89 &&
+      bytes[1] === 0x50 &&
+      bytes[2] === 0x4e &&
+      bytes[3] === 0x47
+    );
   const text = (start: number, end: number) =>
     String.fromCharCode(...bytes.slice(start, end));
   return text(0, 4) === "RIFF" && text(8, 12) === "WEBP";
@@ -34,8 +39,11 @@ async function uploadImages({ request }: { request: Request }) {
   if (!isSameSiteUpload(request))
     return json({ error: "Cross-site uploads are not allowed." }, 403);
 
-  const session = await getRailwayAuth().api.getSession({ headers: request.headers });
-  if (!session) return json({ error: "Sign in to upload vehicle images." }, 401);
+  const session = await getRailwayAuth().api.getSession({
+    headers: request.headers,
+  });
+  if (!session)
+    return json({ error: "Sign in to upload vehicle images." }, 401);
   if ((session.user as { mustChangePassword?: boolean }).mustChangePassword)
     return json({ error: "Change your temporary password first." }, 403);
 
@@ -43,15 +51,27 @@ async function uploadImages({ request }: { request: Request }) {
     .getAll("files")
     .filter((entry): entry is File => entry instanceof File);
   if (files.length === 0 || files.length > VEHICLE_IMAGE_MAX_COUNT)
-    return json({ error: `Upload between 1 and ${VEHICLE_IMAGE_MAX_COUNT} images.` }, 400);
+    return json(
+      { error: `Upload between 1 and ${VEHICLE_IMAGE_MAX_COUNT} images.` },
+      400,
+    );
 
   const prepared: { type: string; bytes: Buffer }[] = [];
   for (const file of files) {
-    if (!isVehicleImageContentType(file.type) || file.size > VEHICLE_IMAGE_MAX_BYTES)
-      return json({ error: `${file.name} must be JPEG, PNG, or WebP and at most 10 MB.` }, 400);
+    if (
+      !isVehicleImageContentType(file.type) ||
+      file.size > VEHICLE_IMAGE_MAX_BYTES
+    )
+      return json(
+        { error: `${file.name} must be JPEG, PNG, or WebP and at most 10 MB.` },
+        400,
+      );
     const bytes = Buffer.from(await file.arrayBuffer());
     if (!matchesImageSignature(file.type, bytes))
-      return json({ error: `${file.name} is not a valid ${file.type} image.` }, 400);
+      return json(
+        { error: `${file.name} is not a valid ${file.type} image.` },
+        400,
+      );
     prepared.push({ type: file.type, bytes });
   }
 
@@ -66,8 +86,8 @@ async function uploadImages({ request }: { request: Request }) {
           where w.auth_user_id = ${session.user.id}
             and w.is_active
             and d.is_active
-            and d.subscription_status = 'ACTIVE'
-            and d.subscription_expires_at > now()
+            and d.subscription_status in ('trial', 'active')
+            and coalesce(d.current_period_end, d.subscription_expires_at) > now()
             and w.workspace_role in ('OWNER', 'YARD_MANAGER', 'SALESPERSON')
           order by w.created_at asc
           limit 1

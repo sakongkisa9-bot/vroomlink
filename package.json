@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite dev",
+    "dev:local": "node scripts/dev-local.mjs",
     "build": "vite build",
     "build:dev": "vite build --mode development",
     "start": "node scripts/start-server.mjs",
@@ -89,6 +90,7 @@
     "@vitejs/plugin-react": "^5.2.0",
     "drizzle-kit": "0.x",
     "drizzle-orm": "0.x",
+    "embedded-postgres": "17.11.0-beta.19",
     "eslint": "^9.32.0",
     "eslint-config-prettier": "^10.1.1",
     "eslint-plugin-prettier": "^5.2.6",

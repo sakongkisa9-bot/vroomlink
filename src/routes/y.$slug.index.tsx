@@ -1,0 +1,733 @@
+import { createFileRoute, Link, notFound } from "@tanstack/react-router";
+import { useServerFn } from "@tanstack/react-start";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { z } from "zod";
+import { ArrowLeft, Copy, MessageCircle, Search } from "lucide-react";
+import { toast } from "sonner";
+import { authClient } from "@/integrations/auth-client";
+import { SiteHeader } from "@/components/SiteHeader";
+import {
+  getPublicYardMarketplace,
+  createBookingDeposit,
+  submitCustomerDepositProof,
+} from "@/lib/catalog.functions";
+import { resolveAuthenticatedPortalAccess } from "@/lib/railway-admin.functions";
+import type { PublicVehicle, PublicYard } from "@/lib/catalog.types";
+import { formatKsh } from "@/lib/format";
+import { StatusBadge } from "@/components/StatusBadge";
+import { YardQrCodeButton } from "@/components/YardQrCodeButton";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+
+const searchSchema = z.object({
+  q: z.string().optional(),
+  make: z.string().optional(),
+  min: z.coerce.number().optional(),
+  max: z.coerce.number().optional(),
+  loc: z.enum(["yard", "transit"]).optional(),
+  ref: z.string().optional(),
+});
+
+export const Route = createFileRoute("/y/$slug/")({
+  validateSearch: searchSchema,
+  loader: async ({ params }) => {
+    const marketplace = await getPublicYardMarketplace({
+      data: { slug: params.slug },
+    });
+    if (!marketplace.yard) throw notFound();
+    return marketplace;
+  },
+  head: ({ loaderData }) => ({
+    meta: loaderData
+      ? [
+          { title: `${loaderData.yard?.name ?? "Yard"} | Public Showroom` },
+          {
+            name: "description",
+            content: `Browse vehicles at ${loaderData.yard?.name ?? "this yard"}.`,
+          },
+        ]
+      : [{ title: "Public showroom unavailable" }],
+  }),
+  notFoundComponent: () => (
+    <div className="min-h-screen bg-[#091113] px-5 py-20 text-center text-slate-200">
+      <p className="text-lg font-semibold">
+        This public showroom is unavailable.
+      </p>
+      <Link to="/" className="mt-4 inline-block text-teal-300 underline">
+        Return home
+      </Link>
+    </div>
+  ),
+  component: PublicYardShowroom,
+});
+
+function portalRole(role: "OWNER" | "YARD_MANAGER" | "SALESPERSON" | "BROKER") {
+  return {
+    OWNER: "owner",
+    YARD_MANAGER: "manager",
+    SALESPERSON: "sales",
+    BROKER: "broker",
+  }[role];
+}
+
+function portalRoleLabel(
+  role: "OWNER" | "YARD_MANAGER" | "SALESPERSON" | "BROKER",
+) {
+  return {
+    OWNER: "Owner",
+    YARD_MANAGER: "Manager",
+    SALESPERSON: "Salesperson",
+    BROKER: "Broker",
+  }[role];
+}
+
+function PublicYardShowroom() {
+  const { slug } = Route.useParams();
+  const { yard, vehicles } = Route.useLoaderData();
+  const search = Route.useSearch();
+  const navigate = Route.useNavigate();
+  const { data: session } = authClient.useSession();
+  const resolveAccess = useServerFn(resolveAuthenticatedPortalAccess);
+  const [staffContext, setStaffContext] = useState<{
+    role?: "OWNER" | "YARD_MANAGER" | "SALESPERSON" | "BROKER" | undefined;
+    canReturnToDashboard: boolean;
+  } | null>(null);
+  const [selected, setSelected] = useState<PublicVehicle | null>(null);
+
+  useEffect(() => {
+    if (!session) {
+      setStaffContext(null);
+      return;
+    }
+    void resolveAccess()
+      .then((access) => {
+        const linkedYard = access.yards.find((item) => item.slug === slug);
+        const staffYard = linkedYard ?? access.yards[0];
+        setStaffContext(
+          staffYard || access.isDeveloper
+            ? {
+                role: staffYard?.role,
+                canReturnToDashboard: Boolean(linkedYard),
+              }
+            : null,
+        );
+      })
+      .catch((error: unknown) => {
+        console.error("Could not resolve showroom portal access", error);
+        toast.error(
+          error instanceof Error
+            ? error.message
+            : "Could not check your showroom access.",
+        );
+        setStaffContext(null);
+      });
+  }, [resolveAccess, session, slug]);
+
+  const setSearch = (patch: Partial<z.infer<typeof searchSchema>>) => {
+    void navigate({
+      search: (current) => ({ ...current, ...patch }),
+      replace: true,
+    });
+  };
+
+  const makes = useMemo(
+    () => [
+      "All",
+      ...Array.from(new Set(vehicles.map((vehicle) => vehicle.make))).sort(),
+    ],
+    [vehicles],
+  );
+  const results = useMemo(() => {
+    const query = search.q?.trim().toLowerCase();
+    return vehicles.filter((vehicle) => {
+      if (query) {
+        const haystack =
+          `${vehicle.year} ${vehicle.make} ${vehicle.model}`.toLowerCase();
+        if (!haystack.includes(query)) return false;
+      }
+      if (search.make && search.make !== "All" && vehicle.make !== search.make)
+        return false;
+      if (search.min !== undefined && vehicle.price_ksh < search.min)
+        return false;
+      if (search.max !== undefined && vehicle.price_ksh > search.max)
+        return false;
+      if (search.loc === "yard" && !vehicle.is_available) return false;
+      if (search.loc === "transit" && vehicle.is_available) return false;
+      return true;
+    });
+  }, [search, vehicles]);
+
+  if (!yard) return null;
+
+  return (
+    <div className="min-h-screen bg-[#091113] text-slate-100">
+      <SiteHeader preferredYardSlug={slug} />
+      {staffContext?.role && staffContext.canReturnToDashboard && (
+        <div className="border-b border-teal-300/10 bg-[#10201d] px-4 py-2 text-center text-xs text-teal-100">
+          Viewing Public Showroom as {portalRoleLabel(staffContext.role)} ·{" "}
+          <Link
+            to="/y/$slug/$role"
+            params={{ slug, role: portalRole(staffContext.role) }}
+            className="font-semibold text-teal-300 underline underline-offset-2"
+          >
+            ← Return to Dashboard
+          </Link>
+        </div>
+      )}
+
+      <header className="border-b border-white/10 bg-[#091113]/95">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-5 sm:px-8">
+          <div className="flex items-center gap-3">
+            {yard.logo_url ? (
+              <img
+                src={yard.logo_url}
+                alt=""
+                className="h-12 w-12 rounded-full border border-teal-300/30 object-cover"
+              />
+            ) : (
+              <span className="flex h-12 w-12 items-center justify-center rounded-full border border-teal-300/30 bg-teal-300/10 text-lg font-bold text-teal-200">
+                {yard.name.slice(0, 1).toUpperCase()}
+              </span>
+            )}
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-teal-300">
+                Public Showroom
+              </p>
+              <h1 className="mt-1 font-display text-2xl font-bold text-white sm:text-3xl">
+                {yard.name}
+              </h1>
+              <p className="mt-1 text-sm text-slate-400">{yard.location}</p>
+            </div>
+          </div>
+          <YardQrCodeButton yardName={yard.name} slug={slug} />
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-7xl px-5 py-8 sm:px-8">
+        <section className="border-y border-white/10 py-5">
+          <div className="grid gap-3 md:grid-cols-[1fr_auto]">
+            <label className="relative block">
+              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+              <input
+                value={search.q ?? ""}
+                onChange={(event) =>
+                  setSearch({ q: event.target.value || undefined })
+                }
+                placeholder="Search make, model, or year"
+                className="h-11 w-full border border-white/10 bg-white/[0.05] pl-9 pr-3 text-sm text-white outline-none placeholder:text-slate-500 focus:border-teal-400"
+              />
+            </label>
+            <div className="flex gap-2">
+              <input
+                type="number"
+                value={search.min ?? ""}
+                onChange={(event) =>
+                  setSearch({
+                    min: event.target.value
+                      ? Number(event.target.value)
+                      : undefined,
+                  })
+                }
+                placeholder="Min KSh"
+                className="h-11 w-28 border border-white/10 bg-white/[0.05] px-3 text-sm outline-none"
+              />
+              <input
+                type="number"
+                value={search.max ?? ""}
+                onChange={(event) =>
+                  setSearch({
+                    max: event.target.value
+                      ? Number(event.target.value)
+                      : undefined,
+                  })
+                }
+                placeholder="Max KSh"
+                className="h-11 w-28 border border-white/10 bg-white/[0.05] px-3 text-sm outline-none"
+              />
+            </div>
+          </div>
+          <div className="mt-4 flex gap-2 overflow-x-auto pb-1">
+            {makes.map((make) => (
+              <button
+                key={make}
+                type="button"
+                onClick={() =>
+                  setSearch({ make: make === "All" ? undefined : make })
+                }
+                className={`shrink-0 px-3 py-2 text-sm font-semibold ${search.make === make || (!search.make && make === "All") ? "bg-teal-300 text-[#092d32]" : "border border-white/10 text-slate-300 hover:border-teal-300/50"}`}
+              >
+                {make}
+              </button>
+            ))}
+          </div>
+          <div className="mt-3 flex gap-2">
+            {[undefined, "yard", "transit"].map((value) => (
+              <button
+                key={value ?? "all"}
+                type="button"
+                onClick={() =>
+                  setSearch({ loc: value as "yard" | "transit" | undefined })
+                }
+                className={`px-3 py-2 text-xs font-bold ${search.loc === value ? "bg-white text-[#091113]" : "border border-white/10 text-slate-400"}`}
+              >
+                {value === "yard"
+                  ? "In Yard Now"
+                  : value === "transit"
+                    ? "In Transit / Pre-Order"
+                    : "All Vehicles"}
+              </button>
+            ))}
+          </div>
+        </section>
+
+        <div className="mt-6 flex items-baseline justify-between">
+          <h2 className="text-xl font-bold">Available vehicles</h2>
+          <p className="text-sm text-slate-400">{results.length} matches</p>
+        </div>
+
+        {results.length === 0 ? (
+          <div className="mt-5 border border-dashed border-white/10 py-16 text-center text-slate-400">
+            No vehicles match these filters.
+          </div>
+        ) : (
+          <div className="mt-5 grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
+            {results.map((vehicle) => (
+              <button
+                key={vehicle.id}
+                type="button"
+                onClick={() => setSelected(vehicle)}
+                className="group overflow-hidden text-left border border-teal-300/10 bg-[#10201d] shadow-[0_18px_50px_rgba(0,0,0,0.22)] transition hover:-translate-y-1 hover:border-teal-300/35 hover:shadow-[0_18px_50px_rgba(20,184,166,0.12)]"
+              >
+                <div className="relative aspect-[16/10] overflow-hidden bg-slate-900">
+                  <img
+                    src={vehicle.images[0] || "/cars/prado.jpg"}
+                    alt={`${vehicle.year} ${vehicle.make} ${vehicle.model}`}
+                    className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
+                  />
+                  <StatusBadge
+                    status={vehicle.status}
+                    available={vehicle.is_available}
+                    className="absolute left-3 top-3"
+                  />
+                </div>
+                <div className="p-4">
+                  <p className="text-lg font-bold">
+                    {vehicle.year} {vehicle.make} {vehicle.model}
+                  </p>
+                  <p className="mt-1 text-xs text-slate-400">
+                    {vehicle.mileage_km.toLocaleString()} km ·{" "}
+                    {vehicle.transmission} · {vehicle.fuel}
+                    {vehicle.color ? ` · ${vehicle.color}` : ""}
+                  </p>
+                  <p className="mt-4 text-xl font-bold text-teal-300">
+                    {formatKsh(vehicle.price_ksh)}
+                  </p>
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+      </main>
+
+      {selected && (
+        <ShowroomVehicleDialog
+          vehicle={selected}
+          yard={yard}
+          referral={search.ref}
+          onOpenChange={(open) => !open && setSelected(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+function ShowroomVehicleDialog({
+  vehicle,
+  yard,
+  referral,
+  onOpenChange,
+}: {
+  vehicle: PublicVehicle;
+  yard: PublicYard;
+  referral?: string | undefined;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const submitBooking = useServerFn(createBookingDeposit);
+  const submitDepositProof = useServerFn(submitCustomerDepositProof);
+  const [busy, setBusy] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
+  const [depositOpen, setDepositOpen] = useState(false);
+  const [depositBusy, setDepositBusy] = useState(false);
+  const [depositSubmitted, setDepositSubmitted] = useState(false);
+  const title = `${vehicle.year} ${vehicle.make} ${vehicle.model}`;
+  const whatsapp = `https://wa.me/${vehicle.yard?.whatsapp_phone ?? "254700000000"}?text=${encodeURIComponent(`Hi, I'm interested in the ${title} (${formatKsh(vehicle.price_ksh)}) at ${yard.name}.${referral ? ` Ref: ${referral}` : ""}`)}`;
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setBusy(true);
+    try {
+      await submitBooking({
+        data: {
+          vehicleId: vehicle.id,
+          customerName: String(form.get("name")),
+          customerPhone: String(form.get("phone")),
+          preferredDate: String(form.get("date") || "") || undefined,
+          note: String(form.get("note") || "") || undefined,
+          ref:
+            referral && z.string().uuid().safeParse(referral).success
+              ? referral
+              : undefined,
+        },
+      });
+      setSubmitted(true);
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Could not submit your request.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitDeposit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setDepositBusy(true);
+    try {
+      await submitDepositProof({
+        data: {
+          vehicleId: vehicle.id,
+          customerName: String(form.get("depositName")),
+          customerPhone: String(form.get("depositPhone")),
+          amountSentKsh: Number(form.get("amountSent")),
+          transactionCode: String(form.get("transactionCode")),
+          ref:
+            referral && z.string().uuid().safeParse(referral).success
+              ? referral
+              : undefined,
+        },
+      });
+      setDepositSubmitted(true);
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Could not submit your deposit confirmation.",
+      );
+    } finally {
+      setDepositBusy(false);
+    }
+  }
+
+  async function copyPaymentValue(value: string, label: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      toast.success(`${label} copied.`);
+    } catch (error) {
+      console.error(`Could not copy ${label}`, error);
+      toast.error("Clipboard access is unavailable in this browser.");
+    }
+  }
+
+  const paymentMethod = yard.payment_method ?? "paybill";
+  const paymentMethodLabel = {
+    paybill: "Paybill",
+    till: "Buy Goods (Till)",
+    pochi: "Pochi la Biashara",
+    phone: "Send Money (Phone)",
+  }[paymentMethod];
+
+  return (
+    <>
+      <Dialog open onOpenChange={onOpenChange}>
+        <DialogContent className="max-h-[90vh] max-w-4xl overflow-y-auto bg-[#10201d] p-0 text-slate-100 sm:rounded-lg">
+          <DialogHeader className="sr-only">
+            <DialogTitle>{title}</DialogTitle>
+            <DialogDescription>
+              Vehicle details and viewing request
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid lg:grid-cols-[1.25fr_0.75fr]">
+            <div className="bg-black">
+              <div className="aspect-[16/10] overflow-hidden">
+                <img
+                  src={vehicle.images[0] || "/cars/prado.jpg"}
+                  alt={title}
+                  className="h-full w-full object-cover"
+                />
+              </div>
+              {vehicle.images.length > 1 && (
+                <div className="grid grid-cols-4 gap-1 p-2">
+                  {vehicle.images.map((image) => (
+                    <img
+                      key={image}
+                      src={image}
+                      alt=""
+                      className="aspect-[4/3] w-full object-cover"
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="p-5 sm:p-6">
+              <button
+                type="button"
+                onClick={() => onOpenChange(false)}
+                className="mb-3 inline-flex items-center gap-1 text-xs text-slate-400"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" /> Back
+              </button>
+              <StatusBadge
+                status={vehicle.status}
+                available={vehicle.is_available}
+              />
+              <h2 className="mt-3 text-2xl font-bold">{title}</h2>
+              <p className="mt-1 text-2xl font-bold text-teal-300">
+                {formatKsh(vehicle.price_ksh)}
+              </p>
+              <dl className="mt-5 grid grid-cols-2 gap-x-4 gap-y-3 border-y border-white/10 py-4 text-sm">
+                {[
+                  ["Mileage", `${vehicle.mileage_km.toLocaleString()} km`],
+                  [
+                    "Engine",
+                    vehicle.engine_cc ? `${vehicle.engine_cc} cc` : "—",
+                  ],
+                  ["Transmission", vehicle.transmission],
+                  ["Fuel", vehicle.fuel],
+                  ["Color", vehicle.color ?? "—"],
+                  ["Drive", vehicle.drive ?? "—"],
+                ].map(([label, value]) => (
+                  <div key={label}>
+                    <dt className="text-xs text-slate-500">{label}</dt>
+                    <dd className="mt-1 font-semibold">{value}</dd>
+                  </div>
+                ))}
+              </dl>
+              {submitted ? (
+                <div className="mt-5 border border-teal-300/20 bg-teal-300/10 p-4 text-sm text-teal-100">
+                  Your viewing request was submitted. The yard will contact you
+                  shortly.
+                </div>
+              ) : (
+                <form onSubmit={submit} className="mt-5 space-y-3">
+                  <input
+                    name="name"
+                    required
+                    minLength={2}
+                    placeholder="Client name"
+                    className="h-10 w-full border border-white/10 bg-white/[0.05] px-3 text-sm outline-none"
+                  />
+                  <input
+                    name="phone"
+                    required
+                    placeholder="Phone number"
+                    className="h-10 w-full border border-white/10 bg-white/[0.05] px-3 text-sm outline-none"
+                  />
+                  <input
+                    name="date"
+                    type="date"
+                    className="h-10 w-full border border-white/10 bg-white/[0.05] px-3 text-sm outline-none"
+                  />
+                  <textarea
+                    name="note"
+                    maxLength={500}
+                    placeholder="Preferred date or note"
+                    className="min-h-20 w-full border border-white/10 bg-white/[0.05] px-3 py-2 text-sm outline-none"
+                  />
+                  {yard.deposit_enabled && vehicle.is_available && (
+                    <div className="grid grid-cols-2 gap-2">
+                      <a
+                        href={whatsapp}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="flex h-11 items-center justify-center gap-2 bg-[#25D366] px-2 text-center text-sm font-bold text-[#092d32]"
+                      >
+                        <MessageCircle className="h-4 w-4 shrink-0" /> Chat on
+                        WhatsApp
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDepositSubmitted(false);
+                          setDepositOpen(true);
+                        }}
+                        className="h-11 bg-teal-300 px-2 text-sm font-bold text-[#092d32] hover:bg-teal-200"
+                      >
+                        Reserve / Pay Deposit
+                      </button>
+                    </div>
+                  )}
+                  {!(yard.deposit_enabled && vehicle.is_available) && (
+                    <a
+                      href={whatsapp}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex h-11 items-center justify-center gap-2 bg-[#25D366] font-bold text-[#092d32]"
+                    >
+                      <MessageCircle className="h-4 w-4" /> Chat on WhatsApp
+                    </a>
+                  )}
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="h-11 w-full border border-teal-300/40 font-bold text-teal-200 disabled:opacity-50"
+                  >
+                    {busy ? "Submitting…" : "Book Viewing / Request Callback"}
+                  </button>
+                </form>
+              )}
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={depositOpen} onOpenChange={setDepositOpen}>
+        <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto bg-[#10201d] text-slate-100">
+          <DialogHeader>
+            <DialogTitle>Reserve {title}</DialogTitle>
+            <DialogDescription className="text-slate-400">
+              Send your deposit directly to {yard.name} using the M-Pesa details
+              below.
+            </DialogDescription>
+          </DialogHeader>
+          {depositSubmitted ? (
+            <div className="border border-teal-300/20 bg-teal-300/10 p-4 text-sm text-teal-100">
+              Your deposit confirmation is pending verification by the yard
+              manager. The vehicle will be marked Reserved after they verify the
+              payment.
+            </div>
+          ) : (
+            <div className="space-y-5">
+              <section className="space-y-3 border border-white/10 bg-white/[0.03] p-4">
+                <div>
+                  <h3 className="font-semibold">{paymentMethodLabel}</h3>
+                  <p className="mt-1 text-sm text-slate-400">
+                    Deposit amount:{" "}
+                    <strong className="text-white">
+                      {yard.deposit_amount_kes
+                        ? formatKsh(yard.deposit_amount_kes)
+                        : "Confirm with the yard"}
+                    </strong>
+                  </p>
+                </div>
+                <div className="flex items-center justify-between gap-3 text-sm">
+                  <span className="text-slate-400">
+                    {paymentMethod === "paybill"
+                      ? "Paybill number"
+                      : paymentMethod === "till"
+                        ? "Till number"
+                        : paymentMethod === "pochi"
+                          ? "Pochi number"
+                          : "Phone number"}
+                  </span>
+                  <span className="flex items-center gap-2 font-semibold">
+                    {yard.payment_number}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void copyPaymentValue(
+                          yard.payment_number ?? "",
+                          "Number",
+                        )
+                      }
+                      aria-label="Copy M-Pesa number"
+                      className="rounded border border-white/15 p-2 hover:bg-white/10"
+                    >
+                      <Copy className="h-4 w-4" />
+                    </button>
+                  </span>
+                </div>
+                {paymentMethod === "paybill" && (
+                  <div className="flex items-center justify-between gap-3 text-sm">
+                    <span className="text-slate-400">Account number</span>
+                    <span className="flex items-center gap-2 font-semibold">
+                      {yard.payment_account}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void copyPaymentValue(
+                            yard.payment_account ?? "",
+                            "Account number",
+                          )
+                        }
+                        aria-label="Copy Paybill account number"
+                        className="rounded border border-white/15 p-2 hover:bg-white/10"
+                      >
+                        <Copy className="h-4 w-4" />
+                      </button>
+                    </span>
+                  </div>
+                )}
+                <p className="border-t border-white/10 pt-3 text-sm text-amber-200">
+                  Before sending, verify the registered M-Pesa name is{" "}
+                  <strong>{yard.payment_account_name}</strong>. Do not pay if
+                  the name does not match.
+                </p>
+              </section>
+              <form
+                onSubmit={(event) => void submitDeposit(event)}
+                className="space-y-3"
+              >
+                <h3 className="font-semibold">
+                  Submit M-Pesa Deposit Confirmation
+                </h3>
+                <input
+                  name="depositName"
+                  required
+                  minLength={2}
+                  maxLength={100}
+                  placeholder="Client name"
+                  className="h-10 w-full border border-white/10 bg-white/[0.05] px-3 text-sm outline-none"
+                />
+                <input
+                  name="depositPhone"
+                  required
+                  type="tel"
+                  placeholder="Client phone (e.g. 0712345678)"
+                  className="h-10 w-full border border-white/10 bg-white/[0.05] px-3 text-sm outline-none"
+                />
+                <input
+                  name="amountSent"
+                  required
+                  type="number"
+                  min="1"
+                  step="1"
+                  defaultValue={yard.deposit_amount_kes ?? ""}
+                  placeholder="Amount sent (KSh)"
+                  className="h-10 w-full border border-white/10 bg-white/[0.05] px-3 text-sm outline-none"
+                />
+                <input
+                  name="transactionCode"
+                  required
+                  minLength={6}
+                  maxLength={16}
+                  autoCapitalize="characters"
+                  placeholder="M-Pesa transaction code"
+                  className="h-10 w-full border border-white/10 bg-white/[0.05] px-3 text-sm uppercase outline-none"
+                />
+                <label className="flex items-start gap-2 text-xs text-slate-300">
+                  <input type="checkbox" required className="mt-0.5" />I
+                  verified the registered recipient name before sending.
+                </label>
+                <button
+                  type="submit"
+                  disabled={depositBusy}
+                  className="h-11 w-full bg-teal-300 font-bold text-[#092d32] disabled:opacity-50"
+                >
+                  {depositBusy ? "Submitting…" : "Submit deposit confirmation"}
+                </button>
+              </form>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}

@@ -16,9 +16,11 @@ const car = (p: Partial<PublicVehicle>): PublicVehicle => ({
   drive: null,
   price_ksh: 5_000_000,
   booking_deposit_ksh: 100_000,
-  status: "in_yard",
+  status: "In Yard",
+  is_available: true,
   eta_date: null,
   images: [],
+  video_url: null,
   description: null,
   yard: null,
   ...p,
@@ -26,9 +28,9 @@ const car = (p: Partial<PublicVehicle>): PublicVehicle => ({
 
 describe("catalog location filter", () => {
   const list = [
-    car({ id: "a", status: "in_yard" }),
-    car({ id: "b", status: "on_ocean" }),
-    car({ id: "c", status: "port_clearing" }),
+    car({ id: "a", status: "In Yard", is_available: true }),
+    car({ id: "b", status: "On the Ocean", is_available: false }),
+    car({ id: "c", status: "Clearing at Mombasa", is_available: false }),
   ];
   it("In Yard shows only cars physically in the yard", () => {
     expect(applyFilters(list, { loc: "yard" }).map((v) => v.id)).toEqual(["a"]);

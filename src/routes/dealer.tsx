@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useServerFn } from "@tanstack/react-start";
+import { z } from "zod";
 import { toast } from "sonner";
 import {
   Dialog,
@@ -9,15 +10,43 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { PortalShell, MetricCard } from "@/components/PortalShell";
+import { PurchaseSourceField } from "@/components/PurchaseSourceField";
+import { VehicleFormFields } from "@/components/VehicleFormFields";
+import { brandCounts, brandKey } from "@/lib/brand";
+import { readVehicleForm } from "@/lib/vehicle-form";
+import { DealsQueue } from "@/components/DealsQueue";
+import { BillingPanel } from "@/components/BillingPanel";
+import { SubscriptionExpiredScreen } from "@/components/SubscriptionExpiredScreen";
+import { YardSettings } from "@/components/YardSettings";
+import { PromoVideoReelButton } from "@/components/PromoVideoReelButton";
+import { PLAN_LIMITS } from "@/lib/billing-plans";
+import { CustomerDepositQueue } from "@/components/CustomerDepositQueue";
 import {
   createDealerWorker,
   createCarWithImportCosts,
   deleteVehicleImageUploads,
-  deactivateDealerWorker,
+  setDealerWorkerActive,
+  deleteDealerVehicle,
   getDealerDashboard,
+  markSalespersonCommissionPaid,
+  updateBrokerLeadStatus,
+  markBrokerCommissionPaid,
+  moveVehicleStage,
   recordCompletedVehicleSale,
   resetWorkerPassword,
+  resolveAuthenticatedPortalAccess,
+  setWorkerCommissionRate,
   updateDealerCar,
 } from "@/lib/railway-admin.functions";
 import { formatKsh } from "@/lib/format";
@@ -29,82 +58,146 @@ import {
   vehicleImageIdFromUrl,
 } from "@/lib/vehicle-images";
 import { YardQrCodeButton } from "@/components/YardQrCodeButton";
-
-const pipeline = [
-  { status: "PURCHASED", label: "Purchased (Japan)" },
-  { status: "ON_OCEAN", label: "On the Ocean" },
-  { status: "PORT_CLEARING", label: "Port Clearing (Mombasa)" },
-  { status: "IN_YARD", label: "In Yard" },
-] as const;
+import {
+  BROKER_LEAD_STATUSES,
+  BROKER_LEAD_STATUS_LABEL,
+  BROKER_LEAD_STATUS_STYLE,
+} from "@/lib/deals";
 
 export const Route = createFileRoute("/dealer")({
+  validateSearch: z.object({ billing: z.string().optional() }),
   head: () => ({ meta: [{ title: "Owner Workspace | VroomLink" }] }),
-  component: () => <DealerWorkspace expectedRole="OWNER" />,
+  component: DealerRouteComponent,
 });
+
+function DealerRouteComponent() {
+  const { billing } = Route.useSearch();
+  return (
+    <DealerWorkspace
+      expectedRole="OWNER"
+      {...(billing ? { initialSection: "billing" as const } : {})}
+    />
+  );
+}
 
 export function DealerWorkspace({
   expectedRole,
+  dealerId,
+  initialSection,
 }: {
-  expectedRole: "OWNER" | "YARD_MANAGER" | "SALESPERSON";
+  expectedRole: "OWNER" | "YARD_MANAGER";
+  dealerId?: string;
+  initialSection?: "billing";
 }) {
   const [currentRole, setCurrentRole] = useState<
     "OWNER" | "YARD_MANAGER" | "SALESPERSON" | "BROKER" | null
   >(null);
   const [section, setSection] = useState<
-    "overview" | "inventory" | "staff" | "sales"
-  >(
-    expectedRole === "OWNER"
-      ? "overview"
-      : expectedRole === "SALESPERSON"
-        ? "sales"
-        : "inventory",
-  );
+    | "overview"
+    | "inventory"
+    | "staff"
+    | "sales"
+    | "settings"
+    | "deals"
+    | "deposits"
+    | "billing"
+  >(initialSection ?? (expectedRole === "OWNER" ? "overview" : "inventory"));
   const [costingOpen, setCostingOpen] = useState(false);
   const [liveDashboard, setLiveDashboard] = useState<Awaited<
     ReturnType<typeof getDealerDashboard>
   > | null>(null);
   const [loadingDashboard, setLoadingDashboard] = useState(false);
+  const [lockedYardName, setLockedYardName] = useState<string | null>(null);
+  const [lockedYardSlug, setLockedYardSlug] = useState<string | null>(null);
   const loadDashboard = useServerFn(getDealerDashboard);
-  const deactivateWorker = useServerFn(deactivateDealerWorker);
+  const loadPortalAccess = useServerFn(resolveAuthenticatedPortalAccess);
+  const setWorkerActive = useServerFn(setDealerWorkerActive);
   const addWorker = useServerFn(createDealerWorker);
   const resetPassword = useServerFn(resetWorkerPassword);
   const [creatingWorker, setCreatingWorker] = useState(false);
+  const [updatingWorkerId, setUpdatingWorkerId] = useState<string | null>(null);
+  const openDealCount =
+    liveDashboard?.deals.filter(
+      (deal) => deal.status === "PENDING" || deal.status === "DEPOSIT_VERIFIED",
+    ).length ?? 0;
+  const pendingDepositCount =
+    liveDashboard?.depositReservations.filter(
+      (reservation) => reservation.status === "pending_verification",
+    ).length ?? 0;
 
   const roleLabel = {
     OWNER: "Yard owner",
     YARD_MANAGER: "Yard manager",
-    SALESPERSON: "Salesperson",
   }[expectedRole];
 
-  async function loadOwnerDashboard() {
-    setLoadingDashboard(true);
-    try {
-      const dashboard = await loadDashboard({
-        data: { workspaceRole: expectedRole },
-      });
-      setLiveDashboard(dashboard);
-      setCurrentRole(dashboard.currentRole);
-      if (dashboard.currentRole !== expectedRole) {
+  const loadOwnerDashboard = useCallback(
+    async (showToast = true) => {
+      setLoadingDashboard(true);
+      try {
+        const access = await loadPortalAccess();
+        const lockedYard = access.yards.find(
+          (yard) =>
+            yard.role === expectedRole &&
+            yard.subscriptionLocked &&
+            (!dealerId || yard.dealerId === dealerId),
+        );
+        if (lockedYard) {
+          setLockedYardName(lockedYard.yardName);
+          setLockedYardSlug(lockedYard.slug);
+          setLiveDashboard(null);
+          setCurrentRole(null);
+          return;
+        }
+        setLockedYardName(null);
+        setLockedYardSlug(null);
+        const dashboard = await loadDashboard({
+          data: { workspaceRole: expectedRole, dealerId },
+        });
+        setLiveDashboard(dashboard);
+        setCurrentRole(dashboard.currentRole);
+        if (dashboard.currentRole !== expectedRole) {
+          setLiveDashboard(null);
+          setCurrentRole(null);
+          throw new Error(
+            `Sign in with an active ${roleLabel.toLowerCase()} account to open this page.`,
+          );
+        }
+        if (showToast) toast.success("Live dealer records loaded.");
+      } catch (error) {
         setLiveDashboard(null);
         setCurrentRole(null);
-        throw new Error(
-          `Sign in with an active ${roleLabel.toLowerCase()} account to open this page.`,
+        setLockedYardName(null);
+        setLockedYardSlug(null);
+        console.error("Could not load dealer owner data", error);
+        toast.error(
+          error instanceof Error
+            ? error.message
+            : "Could not load records. Sign in as an authorized dealer worker.",
         );
+      } finally {
+        setLoadingDashboard(false);
       }
-      toast.success("Live dealer records loaded.");
-    } catch (error) {
-      setLiveDashboard(null);
-      setCurrentRole(null);
-      console.error("Could not load dealer owner data", error);
-      toast.error(
-        error instanceof Error
-          ? error.message
-          : "Could not load records. Sign in as an authorized dealer worker.",
-      );
-    } finally {
-      setLoadingDashboard(false);
-    }
-  }
+    },
+    [dealerId, expectedRole, loadDashboard, loadPortalAccess, roleLabel],
+  );
+
+  useEffect(() => {
+    void loadOwnerDashboard(false);
+  }, [loadOwnerDashboard]);
+
+  useEffect(() => {
+    if (currentRole !== expectedRole) return;
+    const refreshVisibleDashboard = () => {
+      if (document.visibilityState === "visible")
+        void loadOwnerDashboard(false);
+    };
+    const interval = window.setInterval(refreshVisibleDashboard, 30000);
+    document.addEventListener("visibilitychange", refreshVisibleDashboard);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", refreshVisibleDashboard);
+    };
+  }, [currentRole, expectedRole, loadOwnerDashboard]);
 
   async function createLiveWorker(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -149,6 +242,7 @@ export function DealerWorkspace({
                   email,
                   workspace_role: workspaceRole,
                   is_active: true,
+                  commission_rate_percent: "0",
                   login_status: result.loginCreated
                     ? ("TEMPORARY_PASSWORD" as const)
                     : ("NOT_SIGNED_IN" as const),
@@ -198,17 +292,18 @@ export function DealerWorkspace({
     );
   }
 
-  async function deactivateLiveWorker(workerId: string) {
+  async function updateLiveWorkerAccess(workerId: string, isActive: boolean) {
     if (!liveDashboard) {
       toast.error(
-        "Load the authenticated yard staff list before deactivating a worker.",
+        "Load the authenticated yard staff list before changing worker access.",
       );
       return;
     }
 
+    setUpdatingWorkerId(workerId);
     try {
-      await deactivateWorker({
-        data: { dealerId: liveDashboard.dealerId, workerId },
+      await setWorkerActive({
+        data: { dealerId: liveDashboard.dealerId, workerId, isActive },
       });
       setLiveDashboard((current) =>
         current
@@ -216,32 +311,47 @@ export function DealerWorkspace({
               ...current,
               staff: current.staff.map((worker) =>
                 worker.id === workerId
-                  ? { ...worker, is_active: false }
+                  ? { ...worker, is_active: isActive }
                   : worker,
               ),
             }
           : current,
       );
-      toast.success("Worker access deactivated.");
+      toast.success(
+        isActive ? "Worker access reactivated." : "Worker access suspended.",
+      );
     } catch (error) {
-      console.error("Could not deactivate dealer worker", error);
+      console.error("Could not update dealer worker access", error);
       toast.error(
         error instanceof Error
           ? error.message
-          : "Could not deactivate worker. Owner access is required.",
+          : "Could not update worker access. Owner access is required.",
       );
+    } finally {
+      setUpdatingWorkerId(null);
     }
+  }
+
+  if (lockedYardName) {
+    return (
+      <SubscriptionExpiredScreen
+        owner={expectedRole === "OWNER"}
+        yardName={lockedYardName}
+        yardSlug={lockedYardSlug ?? undefined}
+      />
+    );
   }
 
   return (
     <PortalShell
-      title={`${expectedRole === "OWNER" ? "Owner" : roleLabel} Workspace`}
+      yardSlug={liveDashboard?.yardSlug}
+      title={
+        expectedRole === "OWNER" ? "Owner Workspace" : "Yard Manager Workspace"
+      }
       description={
         expectedRole === "OWNER"
           ? "Manage staff, yard inventory, sales, and all yard activity."
-          : expectedRole === "YARD_MANAGER"
-            ? "Add and update vehicle listings, record sales, and share this yard's marketplace."
-            : "Record vehicle sales and review completed sales for this yard."
+          : "Add and update vehicle listings, approve deals, record sales, and share this yard's marketplace."
       }
     >
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border bg-card p-4">
@@ -249,7 +359,9 @@ export function DealerWorkspace({
           <p className="text-sm font-semibold">
             {currentRole
               ? `Authenticated workspace · ${expectedRole}`
-              : "Load your assigned yard workspace"}
+              : loadingDashboard
+                ? "Loading your assigned yard workspace…"
+                : "Load your assigned yard workspace"}
           </p>
           <p className="text-xs text-muted-foreground">
             Workspace permissions come from your linked, active worker account.
@@ -277,60 +389,124 @@ export function DealerWorkspace({
 
       {currentRole === expectedRole && liveDashboard ? (
         <section>
-          <div className="mb-5 flex gap-2 border-b">
+          <div className="mb-5 flex gap-2 overflow-x-auto border-b pt-2">
             {expectedRole === "OWNER" && (
               <>
                 <button
                   type="button"
                   onClick={() => setSection("overview")}
-                  className={`border-b-2 px-3 py-2 text-sm font-semibold ${section === "overview" ? "border-primary text-primary" : "border-transparent text-muted-foreground"}`}
+                  className={`vroom-tab border-b-2 px-3 py-2 text-sm font-semibold ${section === "overview" ? "vroom-tab-active border-primary text-primary" : "border-transparent text-muted-foreground"}`}
                 >
                   Owner Overview
                 </button>
                 <button
                   type="button"
                   onClick={() => setSection("staff")}
-                  className={`border-b-2 px-3 py-2 text-sm font-semibold ${section === "staff" ? "border-primary text-primary" : "border-transparent text-muted-foreground"}`}
+                  className={`vroom-tab border-b-2 px-3 py-2 text-sm font-semibold ${section === "staff" ? "vroom-tab-active border-primary text-primary" : "border-transparent text-muted-foreground"}`}
                 >
                   Manage Staff
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setSection("settings")}
+                  className={`vroom-tab border-b-2 px-3 py-2 text-sm font-semibold ${section === "settings" ? "vroom-tab-active border-primary text-primary" : "border-transparent text-muted-foreground"}`}
+                >
+                  Yard Settings
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSection("billing")}
+                  className={`vroom-tab border-b-2 px-3 py-2 text-sm font-semibold ${section === "billing" ? "vroom-tab-active border-primary text-primary" : "border-transparent text-muted-foreground"}`}
+                >
+                  Billing
+                </button>
               </>
-            )}
-            {expectedRole !== "SALESPERSON" && (
-              <button
-                type="button"
-                onClick={() => setSection("inventory")}
-                className={`border-b-2 px-3 py-2 text-sm font-semibold ${section === "inventory" ? "border-primary text-primary" : "border-transparent text-muted-foreground"}`}
-              >
-                Vehicle Inventory
-              </button>
             )}
             <button
               type="button"
+              onClick={() => setSection("inventory")}
+              className={`vroom-tab border-b-2 px-3 py-2 text-sm font-semibold ${section === "inventory" ? "vroom-tab-active border-primary text-primary" : "border-transparent text-muted-foreground"}`}
+            >
+              Vehicle Inventory
+            </button>
+            <button
+              type="button"
+              onClick={() => setSection("deals")}
+              className={`vroom-tab whitespace-nowrap border-b-2 px-3 py-2 text-sm font-semibold ${section === "deals" ? "vroom-tab-active border-primary text-primary" : "border-transparent text-muted-foreground"}`}
+            >
+              Deals
+              {openDealCount > 0 && (
+                <span className="ml-1.5 rounded-full bg-primary px-1.5 py-0.5 text-[11px] text-primary-foreground">
+                  {openDealCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setSection("deposits")}
+              className={`vroom-tab whitespace-nowrap border-b-2 px-3 py-2 text-sm font-semibold ${section === "deposits" ? "vroom-tab-active border-primary text-primary" : "border-transparent text-muted-foreground"}`}
+            >
+              Customer Deposits
+              {pendingDepositCount > 0 && (
+                <span className="ml-1.5 rounded-full bg-amber-500 px-1.5 py-0.5 text-[11px] text-white">
+                  {pendingDepositCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
               onClick={() => setSection("sales")}
-              className={`border-b-2 px-3 py-2 text-sm font-semibold ${section === "sales" ? "border-primary text-primary" : "border-transparent text-muted-foreground"}`}
+              className={`vroom-tab border-b-2 px-3 py-2 text-sm font-semibold ${section === "sales" ? "vroom-tab-active border-primary text-primary" : "border-transparent text-muted-foreground"}`}
             >
               Completed Sales
             </button>
           </div>
           {expectedRole === "OWNER" && section === "overview" ? (
-            <OwnerOverview liveCars={liveDashboard?.cars ?? null} />
+            <OwnerOverview
+              liveCars={liveDashboard?.cars ?? null}
+              ownerSummary={liveDashboard?.ownerSummary ?? null}
+              stages={liveDashboard?.stages ?? []}
+            />
           ) : expectedRole === "OWNER" && section === "staff" ? (
             <StaffTable
               liveStaff={liveDashboard?.staff ?? null}
+              planTier={liveDashboard?.planTier ?? "growth"}
               loading={loadingDashboard}
               canManageStaff={currentRole === "OWNER"}
               creatingWorker={creatingWorker}
+              updatingWorkerId={updatingWorkerId}
               onCreateWorker={(event) => void createLiveWorker(event)}
               onLoadLiveData={() => void loadOwnerDashboard()}
-              onDeactivateLiveWorker={(id) => void deactivateLiveWorker(id)}
+              onSetWorkerActive={(id, isActive) =>
+                void updateLiveWorkerAccess(id, isActive)
+              }
               onResetPassword={resetStaffPassword}
             />
-          ) : section === "inventory" && expectedRole !== "SALESPERSON" ? (
+          ) : expectedRole === "OWNER" && section === "settings" ? (
+            <YardSettings
+              stages={liveDashboard.stages}
+              depositSettings={liveDashboard.depositSettings}
+              customDomain={liveDashboard.customDomain}
+              customDomainAllowed={liveDashboard.allowCustomDomain}
+              onChanged={() => void loadOwnerDashboard()}
+            />
+          ) : expectedRole === "OWNER" && section === "billing" ? (
+            <BillingPanel />
+          ) : section === "inventory" ? (
             <InventoryManagement
               dashboard={liveDashboard}
               onAddVehicle={() => setCostingOpen(true)}
               onSaved={() => void loadOwnerDashboard()}
+            />
+          ) : section === "deals" ? (
+            <DealsQueue
+              deals={liveDashboard.deals}
+              onChanged={() => void loadOwnerDashboard()}
+            />
+          ) : section === "deposits" ? (
+            <CustomerDepositQueue
+              reservations={liveDashboard.depositReservations}
+              onChanged={() => void loadOwnerDashboard()}
             />
           ) : (
             <SalesManagement
@@ -339,6 +515,8 @@ export function DealerWorkspace({
             />
           )}
           <CostingDialog
+            stages={liveDashboard.stages}
+            allowVideoUrl={liveDashboard.allowVideoUrl}
             open={costingOpen}
             onOpenChange={setCostingOpen}
             onSaved={() => void loadOwnerDashboard()}
@@ -366,9 +544,97 @@ function InventoryManagement({
   onAddVehicle: () => void;
   onSaved: () => void;
 }) {
+  const moveStage = useServerFn(moveVehicleStage);
+  const removeVehicle = useServerFn(deleteDealerVehicle);
   const [editingVehicle, setEditingVehicle] = useState<
     (typeof dashboard.cars)[number] | null
   >(null);
+  const [deletingVehicle, setDeletingVehicle] = useState<
+    (typeof dashboard.cars)[number] | null
+  >(null);
+  const [busyCarId, setBusyCarId] = useState<string | null>(null);
+  const [brandFilter, setBrandFilter] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [groupBy, setGroupBy] = useState<"stage" | "brand">("stage");
+
+  const needle = query.trim().toLowerCase();
+  const searched = dashboard.cars.filter(
+    (vehicle) =>
+      !needle ||
+      [
+        vehicle.brand,
+        vehicle.model,
+        vehicle.year,
+        vehicle.chassis_number,
+        vehicle.bay_location,
+      ].some((value) =>
+        String(value ?? "")
+          .toLowerCase()
+          .includes(needle),
+      ),
+  );
+  const brands = brandCounts(searched.map((vehicle) => vehicle.brand));
+  const activeBrand = brands.some((brand) => brand.key === brandFilter)
+    ? brandFilter
+    : null;
+  const visible = activeBrand
+    ? searched.filter((vehicle) => brandKey(vehicle.brand) === activeBrand)
+    : searched;
+  const stageName = (stageId: string) =>
+    dashboard.stages.find((stage) => stage.id === stageId)?.name ?? "";
+  const columns =
+    groupBy === "stage"
+      ? dashboard.stages.map((stage) => ({
+          key: stage.id,
+          title: stage.name,
+          vehicles: visible.filter((vehicle) => vehicle.stage_id === stage.id),
+        }))
+      : brandCounts(visible.map((vehicle) => vehicle.brand)).map((brand) => ({
+          key: brand.key,
+          title: brand.label,
+          vehicles: visible.filter(
+            (vehicle) => brandKey(vehicle.brand) === brand.key,
+          ),
+        }));
+  const vehicleLimit = PLAN_LIMITS[dashboard.planTier].maxActiveVehicles;
+  const vehicleLimitReached =
+    vehicleLimit !== null && dashboard.activeVehicleCount >= vehicleLimit;
+
+  async function changeStage(carId: string, stageId: string) {
+    setBusyCarId(carId);
+    try {
+      await moveStage({ data: { carId, stageId } });
+      const stage = dashboard.stages.find((item) => item.id === stageId);
+      toast.success(`Moved to ${stage?.name ?? "the new stage"}.`);
+      onSaved();
+    } catch (error) {
+      console.error("Could not move vehicle", error);
+      toast.error(
+        error instanceof Error ? error.message : "Could not move the vehicle.",
+      );
+    } finally {
+      setBusyCarId(null);
+    }
+  }
+
+  async function confirmDelete(vehicle: (typeof dashboard.cars)[number]) {
+    setBusyCarId(vehicle.id);
+    try {
+      await removeVehicle({ data: { carId: vehicle.id } });
+      toast.success("Vehicle deleted.");
+      setDeletingVehicle(null);
+      onSaved();
+    } catch (error) {
+      console.error("Could not delete vehicle", error);
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Could not delete the vehicle.",
+      );
+    } finally {
+      setBusyCarId(null);
+    }
+  }
 
   return (
     <section>
@@ -376,77 +642,203 @@ function InventoryManagement({
         <div>
           <h2 className="text-xl font-semibold">Vehicle inventory</h2>
           <p className="text-sm text-muted-foreground">
-            Add vehicles and update their prices and import details.
+            Add vehicles, update their details, and move them between stages.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={onAddVehicle}
-          className="h-10 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground transition hover:bg-primary/90"
-        >
-          Add vehicle
-        </button>
-      </div>
-      <div className="grid gap-4 xl:grid-cols-4">
-        {pipeline.map((column) => {
-          const vehicles = dashboard.cars.filter(
-            (vehicle) => vehicle.status_badge === column.status,
-          );
-          return (
-            <section
-              key={column.status}
-              className="min-w-0 rounded-2xl border bg-muted/50 p-3"
+        <div className="flex flex-col items-end gap-1">
+          <button
+            type="button"
+            onClick={onAddVehicle}
+            disabled={vehicleLimitReached}
+            className="h-10 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            Add vehicle
+          </button>
+          {vehicleLimit !== null && (
+            <p className="text-xs text-muted-foreground">
+              {dashboard.activeVehicleCount} / {vehicleLimit} Active Vehicles
+              Used
+            </p>
+          )}
+          {vehicleLimitReached && (
+            <a
+              href="/#tiers"
+              className="text-xs font-semibold text-primary underline"
             >
-              <div className="mb-3 flex items-center justify-between gap-2 px-1">
-                <h3 className="text-sm font-semibold">{column.label}</h3>
-                <span className="rounded-full bg-background px-2 py-0.5 text-xs text-muted-foreground">
-                  {vehicles.length}
-                </span>
-              </div>
-              <div className="space-y-3">
-                {vehicles.map((vehicle) => (
-                  <article
-                    key={vehicle.id}
-                    className="rounded-xl border bg-card p-3 shadow-sm"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <h4 className="text-sm font-semibold">
-                          {vehicle.year} {vehicle.brand} {vehicle.model}
-                        </h4>
-                        <p className="mt-2 text-sm font-bold text-primary">
-                          {formatKsh(Number(vehicle.selling_price))}
-                        </p>
-                        {vehicle.chassis_number && (
-                          <p className="mt-1 text-xs text-muted-foreground">
-                            Chassis: {vehicle.chassis_number}
-                          </p>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setEditingVehicle(vehicle)}
-                        className="shrink-0 rounded-lg border px-3 py-1.5 text-xs font-semibold hover:bg-muted"
-                      >
-                        Edit
-                      </button>
-                    </div>
-                  </article>
-                ))}
-                {vehicles.length === 0 && (
-                  <div className="rounded-xl border border-dashed bg-card/60 px-3 py-6 text-center text-xs text-muted-foreground">
-                    No vehicles at this stage
-                  </div>
-                )}
-              </div>
-            </section>
-          );
-        })}
+              Upgrade to Pro for unlimited inventory
+            </a>
+          )}
+        </div>
       </div>
+      <div className="mb-5 space-y-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search by model, chassis, year or bay…"
+            aria-label="Search vehicles"
+            className="h-10 min-w-60 flex-1 rounded-lg border bg-background px-3 text-sm"
+          />
+          <div
+            role="group"
+            aria-label="Group vehicles by"
+            className="inline-flex shrink-0 rounded-lg border bg-background p-0.5 text-sm font-semibold"
+          >
+            {(["stage", "brand"] as const).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                aria-pressed={groupBy === mode}
+                onClick={() => setGroupBy(mode)}
+                className={`rounded-md px-3 py-1.5 ${groupBy === mode ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
+              >
+                {mode === "stage" ? "By stage" : "By brand"}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div
+          role="group"
+          aria-label="Filter by brand"
+          className="flex flex-wrap gap-2"
+        >
+          {[{ key: null, label: "All", count: searched.length }, ...brands].map(
+            (brand) => (
+              <button
+                key={brand.key ?? "all"}
+                type="button"
+                aria-pressed={activeBrand === brand.key}
+                onClick={() => setBrandFilter(brand.key)}
+                className={`rounded-full border px-3 py-1 text-sm font-medium ${activeBrand === brand.key ? "border-primary bg-primary text-primary-foreground" : "bg-background hover:bg-muted"}`}
+              >
+                {brand.label} ({brand.count})
+              </button>
+            ),
+          )}
+        </div>
+      </div>
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+        {columns.map((column) => (
+          <section
+            key={column.key}
+            className="min-w-0 rounded-2xl border bg-muted/50 p-3"
+          >
+            <div className="mb-3 flex items-center justify-between gap-2 px-1">
+              <h3 className="text-sm font-semibold">{column.title}</h3>
+              <span className="rounded-full bg-background px-2 py-0.5 text-xs text-muted-foreground">
+                {column.vehicles.length}
+              </span>
+            </div>
+            <div className="space-y-3">
+              {column.vehicles.map((vehicle) => (
+                <article key={vehicle.id} className="vroom-card p-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      {groupBy === "brand" && (
+                        <span className="mb-1.5 inline-block rounded-full bg-muted px-2 py-0.5 text-[11px] font-semibold text-muted-foreground">
+                          {stageName(vehicle.stage_id)}
+                        </span>
+                      )}
+                      <h4 className="text-sm font-semibold">
+                        {vehicle.year} {vehicle.brand} {vehicle.model}
+                      </h4>
+                      {vehicle.is_reserved && (
+                        <span className="mt-1 inline-block rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-400">
+                          Reserved
+                        </span>
+                      )}
+                      <p className="mt-2 text-sm font-bold tabular-nums text-primary">
+                        {formatKsh(Number(vehicle.selling_price))}
+                      </p>
+                      {vehicle.bay_location && (
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          Bay: {vehicle.bay_location}
+                        </p>
+                      )}
+                      {vehicle.source_country && (
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          From: {vehicle.source_country}
+                        </p>
+                      )}
+                      {vehicle.chassis_number && (
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          Chassis: {vehicle.chassis_number}
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setEditingVehicle(vehicle)}
+                      className="shrink-0 rounded-lg border px-3 py-1.5 text-xs font-semibold hover:bg-muted"
+                    >
+                      Edit
+                    </button>
+                  </div>
+                  <div className="mt-3 border-t pt-3">
+                    <PromoVideoReelButton
+                      vehicle={{
+                        year: vehicle.year,
+                        make: vehicle.brand,
+                        model: vehicle.model,
+                        priceKsh: Number(vehicle.selling_price),
+                        images: vehicle.images,
+                      }}
+                      yardName={dashboard.yardName}
+                      allowed={dashboard.allowAutoVideoReel}
+                    />
+                  </div>
+                  <div className="mt-3 flex items-center gap-2">
+                    <select
+                      aria-label={`Move ${vehicle.brand} ${vehicle.model} to another stage`}
+                      value={vehicle.stage_id}
+                      disabled={busyCarId === vehicle.id}
+                      onChange={(event) =>
+                        void changeStage(vehicle.id, event.target.value)
+                      }
+                      className="h-8 min-w-0 flex-1 rounded-lg border bg-background px-2 text-xs disabled:opacity-50"
+                    >
+                      {dashboard.stages.map((option) => (
+                        <option key={option.id} value={option.id}>
+                          {option.id === vehicle.stage_id
+                            ? option.name
+                            : `Move to ${option.name}`}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={busyCarId === vehicle.id}
+                      onClick={() => setDeletingVehicle(vehicle)}
+                      className="h-8 shrink-0 rounded-lg border px-2.5 text-xs font-semibold text-destructive hover:bg-destructive/10 disabled:opacity-50"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </article>
+              ))}
+              {column.vehicles.length === 0 && (
+                <div className="rounded-xl border border-dashed bg-card/60 px-3 py-6 text-center text-xs text-muted-foreground">
+                  {groupBy === "stage"
+                    ? "No vehicles at this stage"
+                    : "No vehicles"}
+                </div>
+              )}
+            </div>
+          </section>
+        ))}
+        {columns.length === 0 && (
+          <p className="col-span-full rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground">
+            No vehicles match your search.
+          </p>
+        )}
+      </div>{" "}
       {editingVehicle && (
         <EditVehicleDialog
           key={editingVehicle.id}
           vehicle={editingVehicle}
+          stages={dashboard.stages}
+          allowVideoUrl={dashboard.allowVideoUrl}
           onOpenChange={(open) => {
             if (!open) setEditingVehicle(null);
           }}
@@ -456,16 +848,50 @@ function InventoryManagement({
           }}
         />
       )}
+      <AlertDialog
+        open={deletingVehicle !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeletingVehicle(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete this vehicle?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {deletingVehicle
+                ? `${deletingVehicle.year} ${deletingVehicle.brand} ${deletingVehicle.model} will be removed from your inventory and the public marketplace.`
+                : ""}{" "}
+              Completed sales and commissions already recorded are kept.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep vehicle</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(event) => {
+                event.preventDefault();
+                if (deletingVehicle) void confirmDelete(deletingVehicle);
+              }}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              Delete vehicle
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </section>
   );
 }
 
 function EditVehicleDialog({
   vehicle,
+  stages,
+  allowVideoUrl,
   onOpenChange,
   onSaved,
 }: {
   vehicle: Awaited<ReturnType<typeof getDealerDashboard>>["cars"][number];
+  stages: Awaited<ReturnType<typeof getDealerDashboard>>["stages"];
+  allowVideoUrl: boolean;
   onOpenChange: (open: boolean) => void;
   onSaved: () => void;
 }) {
@@ -481,50 +907,15 @@ function EditVehicleDialog({
     let uploadedImages: string[] = [];
     setBusy(true);
     try {
-      const statusBadge = pipeline.find(
-        (stage) => stage.status === form.get("statusBadge"),
-      )?.status;
-      if (!statusBadge) throw new Error("Choose a valid inventory status.");
+      if (!stages.some((stage) => stage.id === form.get("stageId")))
+        throw new Error("Choose a valid inventory stage.");
       uploadedImages = await uploadVehicleImages(imageFiles);
       const nextImages = [...images, ...uploadedImages];
       await saveCar({
         data: {
+          ...readVehicleForm(form),
           carId: vehicle.id,
-          brand: String(form.get("brand")),
-          model: String(form.get("model")),
-          year: Number(form.get("year")),
-          sellingPrice: Number(form.get("sellingPrice")),
-          chassisNumber: String(form.get("chassisNumber") || "") || null,
-          statusBadge,
-          mileageKm: Number(form.get("mileageKm")),
-          engineCc: Number(form.get("engineCc")) || null,
-          transmission: String(form.get("transmission")),
-          fuel: String(form.get("fuel")),
-          color: String(form.get("color") || "") || null,
-          bodyType: String(form.get("bodyType") || "") || null,
-          drive: String(form.get("drive") || "") || null,
-          bookingDepositKsh: Number(form.get("bookingDepositKsh")),
-          etaDate: String(form.get("etaDate") || "") || null,
           images: nextImages,
-          description: String(form.get("description") || "") || null,
-          cifPurchasePrice: Number(form.get("cifPurchasePrice")),
-          kraImportDuty: Number(form.get("kraImportDuty")),
-          portClearanceFees: Number(form.get("portClearanceFees")),
-          flatbedTransport: Number(form.get("flatbedTransport")),
-          brokerWholesalePrice: Number(form.get("brokerWholesalePrice")),
-          brokerCommissionRatePercent: Number(
-            form.get("brokerCommissionRatePercent"),
-          ),
-          sourceCountry: String(form.get("sourceCountry") || "") || null,
-          sourceSeller: String(form.get("sourceSeller") || "") || null,
-          titleStatus: String(form.get("titleStatus") || "") || null,
-          logbookNumber: String(form.get("logbookNumber") || "") || null,
-          importEntryNumber:
-            String(form.get("importEntryNumber") || "") || null,
-          conditionGrade: String(form.get("conditionGrade") || "") || null,
-          accidentHistory: String(form.get("accidentHistory") || "") || null,
-          serviceHistory: String(form.get("serviceHistory") || "") || null,
-          inspectionNotes: String(form.get("inspectionNotes") || "") || null,
         },
       });
       uploadedImages = [];
@@ -569,7 +960,7 @@ function EditVehicleDialog({
 
   return (
     <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>Edit vehicle details</DialogTitle>
           <DialogDescription>
@@ -577,356 +968,90 @@ function EditVehicleDialog({
             {vehicle.model}.
           </DialogDescription>
         </DialogHeader>
-        <form onSubmit={submit} className="space-y-5">
-          <h3 className="text-sm font-semibold">
-            Basic vehicle identification &amp; specs
-          </h3>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="space-y-1.5 text-sm font-medium">
-              Brand
-              <input
-                name="brand"
-                defaultValue={vehicle.brand}
-                required
-                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-              />
-            </label>
-            <label className="space-y-1.5 text-sm font-medium">
-              Model
-              <input
-                name="model"
-                defaultValue={vehicle.model}
-                required
-                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-              />
-            </label>
-            <label className="space-y-1.5 text-sm font-medium">
-              Year
-              <input
-                name="year"
-                type="number"
-                min="1900"
-                max="2100"
-                defaultValue={vehicle.year}
-                required
-                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-              />
-            </label>
-            <label className="space-y-1.5 text-sm font-medium">
-              Mileage (km)
-              <input
-                name="mileageKm"
-                type="number"
-                min="0"
-                defaultValue={vehicle.mileage_km}
-                required
-                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-              />
-            </label>
-            <label className="space-y-1.5 text-sm font-medium">
-              Engine (cc)
-              <input
-                name="engineCc"
-                type="number"
-                min="1"
-                defaultValue={vehicle.engine_cc ?? ""}
-                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-              />
-            </label>
-            <label className="space-y-1.5 text-sm font-medium">
-              Transmission
-              <input
-                name="transmission"
-                defaultValue={vehicle.transmission}
-                required
-                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-              />
-            </label>
-            <label className="space-y-1.5 text-sm font-medium">
-              Fuel
-              <input
-                name="fuel"
-                defaultValue={vehicle.fuel}
-                required
-                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-              />
-            </label>
-            <label className="space-y-1.5 text-sm font-medium">
-              Color
-              <input
-                name="color"
-                defaultValue={vehicle.color ?? ""}
-                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-              />
-            </label>
-            <label className="space-y-1.5 text-sm font-medium">
-              Body type
-              <input
-                name="bodyType"
-                defaultValue={vehicle.body_type ?? ""}
-                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-              />
-            </label>
-            <label className="space-y-1.5 text-sm font-medium">
-              Drive
-              <input
-                name="drive"
-                defaultValue={vehicle.drive ?? ""}
-                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-              />
-            </label>
-            <label className="space-y-1.5 text-sm font-medium sm:col-span-2">
-              Chassis number
-              <input
-                name="chassisNumber"
-                defaultValue={vehicle.chassis_number ?? ""}
-                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-              />
-            </label>
-            <label className="space-y-1.5 text-sm font-medium">
-              Selling price (KSh)
-              <input
-                name="sellingPrice"
-                type="number"
-                min="1"
-                defaultValue={vehicle.selling_price}
-                required
-                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-              />
-            </label>
-          </div>
-          <h3 className="text-sm font-semibold">
-            Financial &amp; pricing data
-          </h3>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {[
-              [
-                "cifPurchasePrice",
-                "CIF purchase price (KSh)",
-                vehicle.cif_purchase_price,
-              ],
-              [
-                "kraImportDuty",
-                "KRA import duty (KSh)",
-                vehicle.kra_import_duty,
-              ],
-              [
-                "portClearanceFees",
-                "Port clearance fees (KSh)",
-                vehicle.port_clearance_fees,
-              ],
-              [
-                "flatbedTransport",
-                "Local transport (KSh)",
-                vehicle.flatbed_transport,
-              ],
-              [
-                "brokerWholesalePrice",
-                "Broker wholesale price (KSh)",
-                vehicle.broker_wholesale_price,
-              ],
-              [
-                "brokerCommissionRatePercent",
-                "Broker commission (%)",
-                vehicle.broker_commission_rate_percent,
-              ],
-              [
-                "bookingDepositKsh",
-                "Booking deposit (KSh)",
-                vehicle.booking_deposit_ksh,
-              ],
-            ].map(([name, label, value]) => (
-              <label
-                key={String(name)}
-                className="space-y-1.5 text-sm font-medium"
-              >
-                {String(label)}
+        <form onSubmit={submit} className="space-y-6">
+          <VehicleFormFields
+            vehicle={vehicle}
+            stages={stages}
+            allowVideoUrl={allowVideoUrl}
+            mediaSlot={
+              <div className="space-y-2 text-sm font-medium">
+                Vehicle photos
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {images.map((image, index) => (
+                    <div
+                      key={`${image}-${index}`}
+                      className="relative aspect-[4/3] overflow-hidden rounded-md border"
+                    >
+                      <img
+                        src={image}
+                        alt={`Vehicle photo ${index + 1}`}
+                        className="h-full w-full object-cover"
+                      />
+                      <button
+                        type="button"
+                        aria-label={`Remove photo ${index + 1}`}
+                        onClick={() =>
+                          setImages((current) =>
+                            current.filter(
+                              (_, imageIndex) => imageIndex !== index,
+                            ),
+                          )
+                        }
+                        className="absolute right-1 top-1 rounded bg-background/90 px-2 py-1 text-xs"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ))}
+                </div>
                 <input
-                  name={String(name)}
-                  type="number"
-                  min="0"
-                  step="1"
-                  defaultValue={String(value)}
-                  required
-                  className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  multiple
+                  onChange={(event) => {
+                    const selected = Array.from(
+                      event.currentTarget.files ?? [],
+                    );
+                    const invalidFile = selected.find(
+                      (file) =>
+                        !isVehicleImageContentType(file.type) ||
+                        file.size > VEHICLE_IMAGE_MAX_BYTES,
+                    );
+                    if (invalidFile)
+                      toast.error(
+                        `${invalidFile.name} must be JPEG, PNG, or WebP and no larger than 10 MB.`,
+                      );
+                    else if (
+                      images.length + imageFiles.length + selected.length >
+                      VEHICLE_IMAGE_MAX_COUNT
+                    )
+                      toast.error("Add up to 12 vehicle images.");
+                    else setImageFiles((current) => [...current, ...selected]);
+                    event.currentTarget.value = "";
+                  }}
+                  className="block w-full rounded-lg border bg-background px-3 py-2 font-normal"
                 />
-              </label>
-            ))}
-          </div>
-          <h3 className="text-sm font-semibold">
-            Legal, title &amp; source documentation
-          </h3>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {[
-              ["sourceCountry", "Source country", vehicle.source_country],
-              [
-                "sourceSeller",
-                "Source seller / auction",
-                vehicle.source_seller,
-              ],
-              ["titleStatus", "Title status", vehicle.title_status],
-              ["logbookNumber", "Logbook number", vehicle.logbook_number],
-              [
-                "importEntryNumber",
-                "Import entry number",
-                vehicle.import_entry_number,
-              ],
-            ].map(([name, label, value]) => (
-              <label
-                key={String(name)}
-                className="space-y-1.5 text-sm font-medium"
-              >
-                {String(label)}
-                <input
-                  name={String(name)}
-                  defaultValue={String(value ?? "")}
-                  className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-                />
-              </label>
-            ))}
-            <label className="space-y-1.5 text-sm font-medium">
-              ETA date
-              <input
-                name="etaDate"
-                type="date"
-                defaultValue={vehicle.eta_date ?? ""}
-                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-              />
-            </label>
-          </div>
-          <h3 className="text-sm font-semibold">Condition &amp; media</h3>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="space-y-1.5 text-sm font-medium">
-              Condition grade
-              <input
-                name="conditionGrade"
-                defaultValue={vehicle.condition_grade ?? ""}
-                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-              />
-            </label>
-            <label className="space-y-1.5 text-sm font-medium">
-              Accident history
-              <textarea
-                name="accidentHistory"
-                defaultValue={vehicle.accident_history ?? ""}
-                className="min-h-20 w-full rounded-lg border bg-background px-3 py-2 font-normal"
-              />
-            </label>
-            <label className="space-y-1.5 text-sm font-medium">
-              Service history
-              <textarea
-                name="serviceHistory"
-                defaultValue={vehicle.service_history ?? ""}
-                className="min-h-20 w-full rounded-lg border bg-background px-3 py-2 font-normal"
-              />
-            </label>
-            <label className="space-y-1.5 text-sm font-medium">
-              Inspection notes
-              <textarea
-                name="inspectionNotes"
-                defaultValue={vehicle.inspection_notes ?? ""}
-                className="min-h-20 w-full rounded-lg border bg-background px-3 py-2 font-normal"
-              />
-            </label>
-            <label className="space-y-1.5 text-sm font-medium sm:col-span-2">
-              Listing description
-              <textarea
-                name="description"
-                defaultValue={vehicle.description ?? ""}
-                maxLength={2000}
-                className="min-h-20 w-full rounded-lg border bg-background px-3 py-2 font-normal"
-              />
-            </label>
-            <div className="space-y-2 text-sm font-medium sm:col-span-2">
-              Vehicle photos
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                {images.map((image, index) => (
+                {imageFiles.map((file, index) => (
                   <div
-                    key={`${image}-${index}`}
-                    className="relative aspect-[4/3] overflow-hidden rounded-md border"
+                    key={`${file.name}-${file.lastModified}`}
+                    className="flex items-center justify-between text-xs"
                   >
-                    <img
-                      src={image}
-                      alt={`Vehicle photo ${index + 1}`}
-                      className="h-full w-full object-cover"
-                    />
+                    <span>{file.name}</span>
                     <button
                       type="button"
-                      aria-label={`Remove photo ${index + 1}`}
                       onClick={() =>
-                        setImages((current) =>
-                          current.filter(
-                            (_, imageIndex) => imageIndex !== index,
-                          ),
+                        setImageFiles((current) =>
+                          current.filter((_, fileIndex) => fileIndex !== index),
                         )
                       }
-                      className="absolute right-1 top-1 rounded bg-background/90 px-2 py-1 text-xs"
                     >
                       Remove
                     </button>
                   </div>
                 ))}
               </div>
-              <input
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                multiple
-                onChange={(event) => {
-                  const selected = Array.from(event.currentTarget.files ?? []);
-                  const invalidFile = selected.find(
-                    (file) =>
-                      !isVehicleImageContentType(file.type) ||
-                      file.size > VEHICLE_IMAGE_MAX_BYTES,
-                  );
-                  if (invalidFile)
-                    toast.error(
-                      `${invalidFile.name} must be JPEG, PNG, or WebP and no larger than 10 MB.`,
-                    );
-                  else if (
-                    images.length + imageFiles.length + selected.length >
-                    VEHICLE_IMAGE_MAX_COUNT
-                  )
-                    toast.error("Add up to 12 vehicle images.");
-                  else setImageFiles((current) => [...current, ...selected]);
-                  event.currentTarget.value = "";
-                }}
-                className="block w-full rounded-lg border bg-background px-3 py-2 font-normal"
-              />
-              {imageFiles.map((file, index) => (
-                <div
-                  key={`${file.name}-${file.lastModified}`}
-                  className="flex items-center justify-between text-xs"
-                >
-                  <span>{file.name}</span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setImageFiles((current) =>
-                        current.filter((_, fileIndex) => fileIndex !== index),
-                      )
-                    }
-                  >
-                    Remove
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-          <h3 className="text-sm font-semibold">Inventory status</h3>
-          <label className="space-y-1.5 text-sm font-medium">
-            Inventory status
-            <select
-              name="statusBadge"
-              defaultValue={vehicle.status_badge}
-              className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-            >
-              {pipeline.map((stage) => (
-                <option key={stage.status} value={stage.status}>
-                  {stage.label}
-                </option>
-              ))}
-            </select>
-          </label>
+            }
+          />
           <button
             type="submit"
             disabled={busy}
@@ -934,7 +1059,7 @@ function EditVehicleDialog({
           >
             {busy ? "Saving…" : "Save changes"}
           </button>
-        </form>
+        </form>{" "}
       </DialogContent>
     </Dialog>
   );
@@ -948,11 +1073,96 @@ function SalesManagement({
   onSaved: () => void;
 }) {
   const saveSale = useServerFn(recordCompletedVehicleSale);
+  const payCommission = useServerFn(markSalespersonCommissionPaid);
+  const payBrokerCommission = useServerFn(markBrokerCommissionPaid);
+  const setBrokerLeadStatus = useServerFn(updateBrokerLeadStatus);
+  const [payingSaleId, setPayingSaleId] = useState<string | null>(null);
+  const [payingBrokerSaleId, setPayingBrokerSaleId] = useState<string | null>(
+    null,
+  );
   const [busy, setBusy] = useState(false);
-  const availableCars = dashboard.cars;
+  const [includePreOrder, setIncludePreOrder] = useState(false);
+  const [payoutFilter, setPayoutFilter] = useState<"all" | "pending">("all");
+  const [selectedCarId, setSelectedCarId] = useState("");
+  const stageById = new Map(dashboard.stages.map((stage) => [stage.id, stage]));
+  const readyCars = dashboard.cars.filter(
+    (car) => stageById.get(car.stage_id)?.is_available,
+  );
+  const earlyCars = dashboard.cars.filter(
+    (car) => !stageById.get(car.stage_id)?.is_available,
+  );
+  const availableCars = includePreOrder
+    ? [...readyCars, ...earlyCars]
+    : readyCars;
+  const effectiveCarId = availableCars.some((car) => car.id === selectedCarId)
+    ? selectedCarId
+    : (availableCars[0]?.id ?? "");
+  const selectedEarlyCar = earlyCars.find((car) => car.id === effectiveCarId);
   const activeBrokers = dashboard.staff.filter(
     (worker) => worker.workspace_role === "BROKER" && worker.is_active,
   );
+  const visibleSales = dashboard.sales.filter(
+    (sale) =>
+      payoutFilter === "all" ||
+      (Number(sale.commission_amount ?? 0) > 0 &&
+        !sale.broker_commission_paid_at) ||
+      (Number(sale.salesperson_commission_amount ?? 0) > 0 &&
+        !sale.salesperson_commission_paid_at),
+  );
+
+  async function markPaid(saleId: string) {
+    setPayingSaleId(saleId);
+    try {
+      await payCommission({ data: { saleId } });
+      toast.success("Salesperson commission marked as paid.");
+      onSaved();
+    } catch (error) {
+      console.error("Could not mark commission paid", error);
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Could not mark the commission as paid.",
+      );
+    } finally {
+      setPayingSaleId(null);
+    }
+  }
+
+  async function markBrokerPaid(saleId: string) {
+    setPayingBrokerSaleId(saleId);
+    try {
+      await payBrokerCommission({ data: { saleId } });
+      toast.success("Broker commission marked as paid.");
+      onSaved();
+    } catch (error) {
+      console.error("Could not mark broker commission paid", error);
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Could not mark the broker commission as paid.",
+      );
+    } finally {
+      setPayingBrokerSaleId(null);
+    }
+  }
+
+  async function changeBrokerLeadStatus(
+    leadId: string,
+    status: (typeof BROKER_LEAD_STATUSES)[number],
+  ) {
+    try {
+      await setBrokerLeadStatus({ data: { leadId, status } });
+      toast.success("Broker lead progress updated.");
+      onSaved();
+    } catch (error) {
+      console.error("Could not update broker lead", error);
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Could not update broker lead progress.",
+      );
+    }
+  }
 
   async function submitSale(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -964,13 +1174,20 @@ function SalesManagement({
         data: {
           carId: String(form.get("carId")),
           brokerWorkerId: String(form.get("brokerWorkerId") ?? "") || null,
+          salespersonWorkerId:
+            String(form.get("salespersonWorkerId") ?? "") || null,
+          allowPreOrder: Boolean(selectedEarlyCar),
           finalSalePrice: Number(form.get("finalSalePrice")),
         },
       });
       toast.success(
-        `Completed sale recorded. Broker commission: ${formatKsh(result.commissionAmountKsh)}.`,
+        form.get("brokerWorkerId")
+          ? `Completed sale recorded. Broker commission: ${formatKsh(result.commissionAmountKsh)}.`
+          : "Completed sale recorded.",
       );
       formElement.reset();
+      setIncludePreOrder(false);
+      setSelectedCarId("");
       onSaved();
     } catch (error) {
       console.error("Could not record completed vehicle sale", error);
@@ -986,6 +1203,53 @@ function SalesManagement({
 
   return (
     <div className="space-y-6">
+      {dashboard.brokerLeads.length > 0 && (
+        <section className="rounded-2xl border bg-card p-5 shadow-sm">
+          <h2 className="text-xl font-semibold">Broker customer leads</h2>
+          <div className="mt-4 grid gap-3 md:grid-cols-2">
+            {dashboard.brokerLeads.map((lead) => (
+              <article key={lead.id} className="rounded-xl border p-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="font-semibold">{lead.customer_name}</p>
+                    <p className="text-sm text-muted-foreground">
+                      {lead.customer_phone} · {lead.broker_name}
+                    </p>
+                  </div>
+                  <span
+                    className={`rounded-full px-2.5 py-1 text-xs font-semibold ${BROKER_LEAD_STATUS_STYLE[lead.status]}`}
+                  >
+                    {BROKER_LEAD_STATUS_LABEL[lead.status]}
+                  </span>
+                </div>
+                <p className="mt-2 text-sm">
+                  {lead.year} {lead.brand} {lead.model}
+                </p>
+                <label className="mt-3 block text-xs font-medium text-muted-foreground">
+                  Lead progress
+                  <select
+                    value={lead.status}
+                    onChange={(event) =>
+                      void changeBrokerLeadStatus(
+                        lead.id,
+                        event.target
+                          .value as (typeof BROKER_LEAD_STATUSES)[number],
+                      )
+                    }
+                    className="mt-1 h-9 w-full rounded-lg border bg-background px-2 text-sm text-foreground"
+                  >
+                    {BROKER_LEAD_STATUSES.map((status) => (
+                      <option key={status} value={status}>
+                        {BROKER_LEAD_STATUS_LABEL[status]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
       <form
         onSubmit={(event) => void submitSale(event)}
         className="max-w-3xl rounded-2xl border bg-card p-5 shadow-sm"
@@ -995,18 +1259,82 @@ function SalesManagement({
           The database snapshots the vehicle&apos;s configured commission rate
           and calculates commission from the final sale price.
         </p>
-        <div className="mt-5 grid gap-4 sm:grid-cols-3">
+        <div className="mt-5 grid gap-4 sm:grid-cols-2">
+          <div className="space-y-2">
+            <label className="block space-y-1.5 text-sm font-medium">
+              Vehicle
+              <select
+                name="carId"
+                required
+                value={effectiveCarId}
+                onChange={(event) => setSelectedCarId(event.target.value)}
+                disabled={availableCars.length === 0}
+                className="h-10 w-full rounded-lg border bg-background px-3 font-normal disabled:opacity-50"
+              >
+                <optgroup label="In the yard">
+                  {readyCars.map((car) => (
+                    <option key={car.id} value={car.id}>
+                      {car.year} {car.brand} {car.model}
+                    </option>
+                  ))}
+                </optgroup>
+                {includePreOrder && earlyCars.length > 0 && (
+                  <optgroup label="Not yet in the yard (pre-order)">
+                    {earlyCars.map((car) => (
+                      <option key={car.id} value={car.id}>
+                        {car.year} {car.brand} {car.model} —{" "}
+                        {stageById.get(car.stage_id)?.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </select>
+            </label>
+            {earlyCars.length > 0 && (
+              <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                <input
+                  type="checkbox"
+                  checked={includePreOrder}
+                  onChange={(event) => setIncludePreOrder(event.target.checked)}
+                />
+                Also show cars not yet in the yard ({earlyCars.length}) for
+                pre-order sales
+              </label>
+            )}
+            {selectedEarlyCar && (
+              <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-600 dark:text-amber-400">
+                This car is still &ldquo;
+                {stageById.get(selectedEarlyCar.stage_id)?.name}&rdquo; and has
+                not reached the yard. Recording it now is a pre-order sale.
+              </p>
+            )}
+          </div>
           <label className="space-y-1.5 text-sm font-medium">
-            Vehicle
-            <select
-              name="carId"
+            Final sale price (KSh)
+            <input
+              name="finalSalePrice"
+              type="number"
+              min="1"
+              step="1"
               required
-              disabled={availableCars.length === 0}
-              className="h-10 w-full rounded-lg border bg-background px-3 font-normal disabled:opacity-50"
+              className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+            />
+          </label>
+          <label className="space-y-1.5 text-sm font-medium">
+            Salesperson
+            <select
+              name="salespersonWorkerId"
+              className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
             >
-              {availableCars.map((car) => (
-                <option key={car.id} value={car.id}>
-                  {car.year} {car.brand} {car.model}
+              <option value="">Direct / walk-in (no salesperson)</option>
+              {dashboard.salespeople.map((person) => (
+                <option key={person.id} value={person.id}>
+                  {person.full_name}
+                  {person.workspace_role === "SALESPERSON"
+                    ? ""
+                    : person.workspace_role === "YARD_MANAGER"
+                      ? " (manager)"
+                      : " (owner)"}
                 </option>
               ))}
             </select>
@@ -1025,18 +1353,7 @@ function SalesManagement({
               ))}
             </select>
           </label>
-          <label className="space-y-1.5 text-sm font-medium">
-            Final sale price (KSh)
-            <input
-              name="finalSalePrice"
-              type="number"
-              min="1"
-              step="1"
-              required
-              className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-            />
-          </label>
-        </div>
+        </div>{" "}
         <button
           type="submit"
           disabled={busy || availableCars.length === 0}
@@ -1046,59 +1363,159 @@ function SalesManagement({
         </button>
         {availableCars.length === 0 && (
           <p className="mt-3 text-sm text-muted-foreground">
-            No unsold vehicles are available to record.
+            {dashboard.cars.length === 0
+              ? "No unsold vehicles are available to record."
+              : "No vehicles are in the yard yet. Tick the pre-order option above to record a sale on a car that has not arrived."}
           </p>
         )}
       </form>
 
-      <section className="rounded-2xl border bg-card p-5 shadow-sm">
+      <section className="vroom-card p-5">
         <h2 className="text-xl font-semibold">Completed sales</h2>
+        <div
+          role="group"
+          aria-label="Filter completed sales"
+          className="mt-3 flex flex-wrap gap-2"
+        >
+          {(["all", "pending"] as const).map((filter) => (
+            <button
+              key={filter}
+              type="button"
+              aria-pressed={payoutFilter === filter}
+              onClick={() => setPayoutFilter(filter)}
+              className={`rounded-full border px-3 py-1.5 text-xs font-semibold ${payoutFilter === filter ? "border-primary bg-primary text-primary-foreground" : "bg-background hover:bg-muted"}`}
+            >
+              {filter === "all" ? "All sales" : "Pending payouts"}
+            </button>
+          ))}
+        </div>
         <div className="mt-4 overflow-x-auto">
-          <table className="w-full min-w-[720px] text-left text-sm">
+          <table className="vroom-table w-full text-left text-sm">
             <thead className="border-b text-xs uppercase tracking-wide text-muted-foreground">
               <tr>
-                <th className="px-3 py-3 font-semibold">Vehicle</th>
-                <th className="px-3 py-3 font-semibold">Sale price</th>
-                <th className="px-3 py-3 font-semibold">Broker</th>
-                <th className="px-3 py-3 font-semibold">Rate</th>
-                <th className="px-3 py-3 font-semibold">Commission</th>
-                <th className="px-3 py-3 font-semibold">Date</th>
+                <th className="px-2 py-3 font-semibold">Vehicle</th>
+                <th className="px-2 py-3 font-semibold">Sale price</th>
+                <th className="px-2 py-3 font-semibold">Salesperson</th>
+                <th className="px-2 py-3 font-semibold">Broker</th>
+                <th className="px-2 py-3 font-semibold">Broker commission</th>
+                <th className="px-2 py-3 font-semibold">
+                  Salesperson commission
+                </th>
+                <th className="px-2 py-3 font-semibold">Date</th>
               </tr>
             </thead>
             <tbody className="divide-y">
-              {dashboard.sales.map((sale) => (
-                <tr key={sale.id}>
-                  <td className="px-3 py-4 font-medium">
-                    {sale.year} {sale.brand} {sale.model}
-                  </td>
-                  <td className="px-3 py-4">
-                    {formatKsh(Number(sale.final_sale_price))}
-                  </td>
-                  <td className="px-3 py-4">{sale.broker_name ?? "—"}</td>
-                  <td className="px-3 py-4">
-                    {Number(sale.commission_rate_percent)}%
-                  </td>
-                  <td className="px-3 py-4 font-semibold text-primary">
-                    {formatKsh(Number(sale.commission_amount))}
-                  </td>
-                  <td className="px-3 py-4">
-                    {new Date(sale.sold_at).toLocaleDateString("en-KE")}
-                  </td>
-                </tr>
-              ))}
-              {dashboard.sales.length === 0 && (
+              {visibleSales.map((sale) => {
+                const personCommission = Number(
+                  sale.salesperson_commission_amount ?? 0,
+                );
+                const brokerCommission = Number(sale.commission_amount ?? 0);
+                const soldDate = sale.sold_at ? new Date(sale.sold_at) : null;
+                const soldDateLabel =
+                  soldDate && !Number.isNaN(soldDate.getTime())
+                    ? soldDate.toLocaleDateString("en-KE")
+                    : "—";
+                return (
+                  <tr key={sale.id}>
+                    <td className="px-2 py-3 font-medium">
+                      {sale.year ?? ""} {sale.brand ?? "Vehicle"}{" "}
+                      {sale.model ?? ""}
+                    </td>
+                    <td className="px-2 py-3 tabular-nums">
+                      <span className="tabular-nums">
+                        {formatKsh(Number(sale.final_sale_price ?? 0))}
+                      </span>
+                    </td>
+                    <td className="px-2 py-3">
+                      {sale.salesperson_name || "Direct / walk-in"}
+                    </td>
+                    <td className="px-2 py-3">{sale.broker_name || "—"}</td>
+                    <td className="px-2 py-3">
+                      {brokerCommission > 0 ? (
+                        <div className="space-y-1">
+                          <span className="font-semibold text-primary">
+                            <span className="tabular-nums">
+                              {formatKsh(brokerCommission)}
+                            </span>
+                            <span className="block text-xs font-normal text-muted-foreground">
+                              {Number(sale.commission_rate_percent ?? 0)}%
+                            </span>
+                          </span>
+                          {sale.broker_commission_paid_at ? (
+                            <span className="inline-block rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                              Paid
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={payingBrokerSaleId === sale.id}
+                              onClick={() => void markBrokerPaid(sale.id)}
+                              className="block rounded-lg border px-2 py-1 text-xs font-semibold hover:bg-muted disabled:opacity-50"
+                            >
+                              {payingBrokerSaleId === sale.id
+                                ? "Saving…"
+                                : "Mark Paid"}
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                    <td className="px-2 py-3">
+                      {personCommission > 0 ? (
+                        <div className="space-y-1">
+                          <span className="font-semibold text-primary">
+                            <span className="tabular-nums">
+                              {formatKsh(personCommission)}
+                            </span>
+                          </span>
+                          <span className="block text-xs text-muted-foreground">
+                            {Number(
+                              sale.salesperson_commission_rate_percent ?? 0,
+                            )}
+                            %
+                          </span>
+                          {sale.salesperson_commission_paid_at ? (
+                            <span className="inline-block rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                              Paid
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={payingSaleId === sale.id}
+                              onClick={() => void markPaid(sale.id)}
+                              className="rounded-lg border px-2 py-1 text-xs font-semibold hover:bg-muted disabled:opacity-50"
+                            >
+                              {payingSaleId === sale.id
+                                ? "Saving…"
+                                : "Mark Paid"}
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                    <td className="px-2 py-3">{soldDateLabel}</td>
+                  </tr>
+                );
+              })}
+              {visibleSales.length === 0 && (
                 <tr>
                   <td
-                    colSpan={6}
-                    className="px-3 py-6 text-center text-muted-foreground"
+                    colSpan={7}
+                    className="px-2 py-6 text-center text-muted-foreground"
                   >
-                    No completed sales have been recorded for this yard.
+                    {dashboard.sales.length === 0
+                      ? "No completed sales have been recorded for this yard."
+                      : "No pending commission payouts."}
                   </td>
                 </tr>
               )}
             </tbody>
           </table>
-        </div>
+        </div>{" "}
       </section>
     </div>
   );
@@ -1106,18 +1523,16 @@ function SalesManagement({
 
 function OwnerOverview({
   liveCars,
+  ownerSummary,
+  stages,
 }: {
   liveCars: Awaited<ReturnType<typeof getDealerDashboard>>["cars"] | null;
+  ownerSummary:
+    Awaited<ReturnType<typeof getDealerDashboard>>["ownerSummary"] | null;
+  stages: Awaited<ReturnType<typeof getDealerDashboard>>["stages"];
 }) {
   const inventoryValue =
     liveCars?.reduce((total, car) => total + Number(car.selling_price), 0) ?? 0;
-  const statuses = [
-    { key: "PURCHASED", label: "Purchased (Japan)" },
-    { key: "ON_OCEAN", label: "On the Ocean" },
-    { key: "PORT_CLEARING", label: "Port Clearing" },
-    { key: "IN_YARD", label: "In Yard" },
-  ] as const;
-
   return (
     <div className="space-y-6">
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -1127,9 +1542,27 @@ function OwnerOverview({
           detail="Current asking prices for this yard"
         />
         <MetricCard
+          label="Total Capital Invested"
+          value={
+            ownerSummary
+              ? formatKsh(Number(ownerSummary.total_capital_invested ?? 0))
+              : "—"
+          }
+          detail="True cost of unsold, active stock"
+        />
+        <MetricCard
+          label="Completed Sales Net Profit"
+          value={
+            ownerSummary
+              ? formatKsh(Number(ownerSummary.completed_sales_net_profit ?? 0))
+              : "—"
+          }
+          detail="Sale price less true cost and commissions"
+        />
+        <MetricCard
           label="Vehicles in yard fleet"
           value={liveCars ? String(liveCars.length) : "—"}
-          detail="Load live data to view"
+          detail="Current unsold inventory"
         />
       </section>
 
@@ -1142,16 +1575,16 @@ function OwnerOverview({
               : "Load live data to view this yard's fleet"}
           </p>
           <div className="mt-4 space-y-3">
-            {statuses.map((status) => {
+            {stages.map((stage) => {
               const count =
-                liveCars?.filter((car) => car.status_badge === status.key)
-                  .length ?? 0;
+                liveCars?.filter((car) => car.stage_id === stage.id).length ??
+                0;
               return (
                 <div
-                  key={status.key}
+                  key={stage.id}
                   className="flex items-center justify-between rounded-lg border px-3 py-2 text-sm"
                 >
-                  <span>{status.label}</span>
+                  <span>{stage.name}</span>
                   <span className="font-semibold">
                     {liveCars ? count : "—"}
                   </span>
@@ -1165,23 +1598,89 @@ function OwnerOverview({
   );
 }
 
+function CommissionRateCell({
+  workerId,
+  rate,
+  canEdit,
+  onSaved,
+}: {
+  workerId: string;
+  rate: string;
+  canEdit: boolean;
+  onSaved: () => void;
+}) {
+  const saveRate = useServerFn(setWorkerCommissionRate);
+  const [value, setValue] = useState(String(Number(rate)));
+  const [saving, setSaving] = useState(false);
+  const dirty = Number(value) !== Number(rate);
+
+  async function save() {
+    setSaving(true);
+    try {
+      await saveRate({ data: { workerId, ratePercent: Number(value) } });
+      toast.success("Commission rate saved. It applies to future sales.");
+      onSaved();
+    } catch (error) {
+      console.error("Could not save commission rate", error);
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Could not save the commission rate.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="flex items-center gap-1.5">
+      <input
+        type="number"
+        min="0"
+        max="100"
+        step="0.01"
+        value={value}
+        disabled={!canEdit}
+        onChange={(event) => setValue(event.target.value)}
+        aria-label="Salesperson commission rate (%)"
+        className="h-8 w-20 rounded-lg border bg-background px-2 text-sm disabled:opacity-50"
+      />
+      <span className="text-xs text-muted-foreground">%</span>
+      {dirty && canEdit && (
+        <button
+          type="button"
+          disabled={saving || value === "" || Number(value) > 100}
+          onClick={() => void save()}
+          className="rounded-lg bg-primary px-2.5 py-1 text-xs font-semibold text-primary-foreground disabled:opacity-50"
+        >
+          {saving ? "Saving…" : "Save"}
+        </button>
+      )}
+    </div>
+  );
+}
+
 function StaffTable({
   liveStaff,
+  planTier,
   loading,
   canManageStaff,
   creatingWorker,
+  updatingWorkerId,
   onCreateWorker,
   onLoadLiveData,
-  onDeactivateLiveWorker,
+  onSetWorkerActive,
   onResetPassword,
 }: {
   liveStaff: Awaited<ReturnType<typeof getDealerDashboard>>["staff"] | null;
+  planTier: Awaited<ReturnType<typeof getDealerDashboard>>["planTier"];
   loading: boolean;
   canManageStaff: boolean;
   creatingWorker: boolean;
+  updatingWorkerId: string | null;
   onCreateWorker: (event: FormEvent<HTMLFormElement>) => void;
   onLoadLiveData: () => void;
-  onDeactivateLiveWorker: (id: string) => void;
+  onSetWorkerActive: (id: string, isActive: boolean) => void;
   onResetPassword: (id: string, temporaryPassword: string) => Promise<void>;
 }) {
   const [resetTarget, setResetTarget] = useState<{
@@ -1190,6 +1689,42 @@ function StaffTable({
   } | null>(null);
   const [resetPassword, setResetPassword] = useState("");
   const [resetting, setResetting] = useState(false);
+  const [newWorkerRole, setNewWorkerRole] = useState<
+    "YARD_MANAGER" | "SALESPERSON" | "BROKER"
+  >("YARD_MANAGER");
+  const limits = PLAN_LIMITS[planTier];
+  const activeRoleCounts = {
+    YARD_MANAGER:
+      liveStaff?.filter(
+        (staff) => staff.workspace_role === "YARD_MANAGER" && staff.is_active,
+      ).length ?? 0,
+    SALESPERSON:
+      liveStaff?.filter(
+        (staff) => staff.workspace_role === "SALESPERSON" && staff.is_active,
+      ).length ?? 0,
+    BROKER:
+      liveStaff?.filter(
+        (staff) => staff.workspace_role === "BROKER" && staff.is_active,
+      ).length ?? 0,
+  };
+  const roleLimits = {
+    YARD_MANAGER: limits.maxManagers,
+    SALESPERSON: limits.maxSalespeople,
+    BROKER: limits.maxBrokers,
+  };
+  const roleIsFull = (role: keyof typeof activeRoleCounts) =>
+    roleLimits[role] !== null &&
+    activeRoleCounts[role] >= (roleLimits[role] ?? 0);
+  const availableRoles = (
+    ["YARD_MANAGER", "SALESPERSON", "BROKER"] as const
+  ).filter((role) => !roleIsFull(role));
+  const selectedWorkerRole = roleIsFull(newWorkerRole)
+    ? (availableRoles[0] ?? newWorkerRole)
+    : newWorkerRole;
+  const formatRoleCount = (
+    role: keyof typeof activeRoleCounts,
+    limit: number | null,
+  ) => `${activeRoleCounts[role]}/${limit ?? "Unlimited"}`;
   const staffRows = liveStaff
     ? liveStaff.map((staff) => ({
         id: staff.id,
@@ -1198,6 +1733,7 @@ function StaffTable({
         role: staff.workspace_role,
         is_active: staff.is_active,
         loginStatus: staff.login_status,
+        commissionRate: staff.commission_rate_percent,
       }))
     : [];
 
@@ -1222,12 +1758,12 @@ function StaffTable({
   }
 
   return (
-    <section className="rounded-2xl border bg-card p-5 shadow-sm">
+    <section className="vroom-card p-5">
       <div className="mb-4">
         <h2 className="text-xl font-semibold">Manage Staff</h2>
         <p className="mt-1 text-sm text-muted-foreground">
           {liveStaff
-            ? "The owner controls staff access and creates broker and salesperson accounts."
+            ? "The owner controls staff access and creates broker and salesperson accounts. Click a status to suspend or reactivate access."
             : "Load live staff records to manage this yard's worker access."}
         </p>
       </div>
@@ -1243,6 +1779,13 @@ function StaffTable({
             ? "Refresh live staff"
             : "Load live staff"}
       </button>
+      {liveStaff && (
+        <p className="mb-4 text-sm font-medium text-muted-foreground">
+          Managers: {formatRoleCount("YARD_MANAGER", limits.maxManagers)} •
+          Salespeople: {formatRoleCount("SALESPERSON", limits.maxSalespeople)} •
+          Brokers: {formatRoleCount("BROKER", limits.maxBrokers)}
+        </p>
+      )}
       {canManageStaff && liveStaff && (
         <form
           onSubmit={onCreateWorker}
@@ -1273,11 +1816,29 @@ function StaffTable({
             <select
               name="workspaceRole"
               required
+              value={selectedWorkerRole}
+              onChange={(event) =>
+                setNewWorkerRole(
+                  event.target.value as
+                    "YARD_MANAGER" | "SALESPERSON" | "BROKER",
+                )
+              }
               className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
             >
-              <option value="YARD_MANAGER">Yard manager</option>
-              <option value="SALESPERSON">Salesperson</option>
-              <option value="BROKER">Broker</option>
+              <option
+                value="YARD_MANAGER"
+                disabled={roleIsFull("YARD_MANAGER")}
+              >
+                Yard manager (
+                {formatRoleCount("YARD_MANAGER", limits.maxManagers)})
+              </option>
+              <option value="SALESPERSON" disabled={roleIsFull("SALESPERSON")}>
+                Salesperson (
+                {formatRoleCount("SALESPERSON", limits.maxSalespeople)})
+              </option>
+              <option value="BROKER" disabled={roleIsFull("BROKER")}>
+                Broker ({formatRoleCount("BROKER", limits.maxBrokers)})
+              </option>
             </select>
           </label>
           <label className="space-y-1.5 text-sm font-medium">
@@ -1294,20 +1855,27 @@ function StaffTable({
           </label>
           <button
             type="submit"
-            disabled={creatingWorker}
+            disabled={creatingWorker || roleIsFull(selectedWorkerRole)}
             className="h-10 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-50"
           >
             {creatingWorker ? "Adding…" : "Add staff account"}
           </button>
+          {availableRoles.length === 0 && (
+            <p className="text-sm text-destructive sm:col-span-2">
+              All staff roles are at their plan limits. Upgrade to add more
+              staff.
+            </p>
+          )}
         </form>
       )}
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[620px] text-left text-sm">
+        <table className="vroom-table w-full min-w-[720px] text-left text-sm">
           <thead className="border-b text-xs uppercase tracking-wide text-muted-foreground">
             <tr>
               <th className="px-3 py-3 font-semibold">Name</th>
               <th className="px-3 py-3 font-semibold">Email</th>
               <th className="px-3 py-3 font-semibold">Role</th>
+              <th className="px-3 py-3 font-semibold">Commission</th>
               <th className="px-3 py-3 font-semibold">Status</th>
               <th className="px-3 py-3 font-semibold">Sign-in</th>
               <th className="px-3 py-3 font-semibold">Action</th>
@@ -1331,11 +1899,43 @@ function StaffTable({
                           : "Owner"}
                   </td>
                   <td className="px-3 py-4">
-                    <span
-                      className={`rounded-full px-2.5 py-1 text-xs font-semibold ${inactive ? "bg-red-100 text-red-800" : "bg-green-100 text-green-800"}`}
+                    {staff.role === "SALESPERSON" ? (
+                      <CommissionRateCell
+                        key={`${staff.id}-${staff.commissionRate}`}
+                        workerId={staff.id}
+                        rate={staff.commissionRate}
+                        canEdit={canManageStaff && !inactive}
+                        onSaved={onLoadLiveData}
+                      />
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
+                  </td>
+                  <td className="px-3 py-4">
+                    <button
+                      type="button"
+                      disabled={
+                        !canManageStaff ||
+                        owner ||
+                        updatingWorkerId === staff.id
+                      }
+                      aria-label={`${inactive ? "Reactivate" : "Suspend"} access for ${staff.name}`}
+                      title={
+                        owner
+                          ? "Owner access cannot be changed here"
+                          : inactive
+                            ? "Reactivate this worker's access"
+                            : "Suspend this worker's access"
+                      }
+                      onClick={() => onSetWorkerActive(staff.id, inactive)}
+                      className={`rounded-full px-2.5 py-1 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-70 ${inactive ? "bg-red-100 text-red-800" : "bg-green-100 text-green-800"}`}
                     >
-                      {inactive ? "Deactivated" : "Active"}
-                    </span>
+                      {updatingWorkerId === staff.id
+                        ? "Saving…"
+                        : inactive
+                          ? "Suspended"
+                          : "Active"}
+                    </button>
                   </td>
                   <td className="px-3 py-4 text-xs">
                     {staff.loginStatus === "TEMPORARY_PASSWORD"
@@ -1371,14 +1971,6 @@ function StaffTable({
                           Reset password
                         </button>
                       )}
-                      <button
-                        type="button"
-                        disabled={owner || inactive}
-                        onClick={() => onDeactivateLiveWorker(staff.id)}
-                        className="rounded-lg bg-red-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-40"
-                      >
-                        {inactive ? "Deactivated" : "Deactivate Account"}
-                      </button>
                     </div>
                   </td>
                 </tr>
@@ -1387,7 +1979,7 @@ function StaffTable({
             {liveStaff?.length === 0 && (
               <tr>
                 <td
-                  colSpan={6}
+                  colSpan={7}
                   className="px-3 py-6 text-center text-sm text-muted-foreground"
                 >
                   No workers are registered for this yard.
@@ -1397,7 +1989,7 @@ function StaffTable({
             {liveStaff === null && (
               <tr>
                 <td
-                  colSpan={6}
+                  colSpan={7}
                   className="px-3 py-6 text-center text-sm text-muted-foreground"
                 >
                   Load live staff records to see available accounts.
@@ -1452,10 +2044,14 @@ function StaffTable({
 }
 
 function CostingDialog({
+  stages,
+  allowVideoUrl,
   open,
   onOpenChange,
   onSaved,
 }: {
+  stages: Awaited<ReturnType<typeof getDealerDashboard>>["stages"];
+  allowVideoUrl: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSaved: () => void;
@@ -1464,70 +2060,18 @@ function CostingDialog({
   const deleteImageUploads = useServerFn(deleteVehicleImageUploads);
   const [busy, setBusy] = useState(false);
   const [imageFiles, setImageFiles] = useState<File[]>([]);
-  const [costs, setCosts] = useState({
-    cif: 0,
-    duty: 0,
-    port: 0,
-    transport: 0,
-  });
-  const [tradeTerms, setTradeTerms] = useState({
-    wholesalePrice: "",
-    commissionRate: "",
-  });
-  const total = costs.cif + costs.duty + costs.port + costs.transport;
-
-  function updateCost(key: keyof typeof costs, value: string) {
-    setCosts((current) => ({ ...current, [key]: Number(value) || 0 }));
-  }
-
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const formElement = event.currentTarget;
-    const form = new FormData(formElement);
+    const form = new FormData(event.currentTarget);
     setBusy(true);
     let images: string[] = [];
     try {
       images = await uploadVehicleImages(imageFiles);
 
       const result = await saveCar({
-        data: {
-          brand: String(form.get("brand")),
-          model: String(form.get("model")),
-          year: Number(form.get("year")),
-          mileageKm: Number(form.get("mileageKm")),
-          engineCc: Number(form.get("engineCc")) || null,
-          transmission: String(form.get("transmission")),
-          fuel: String(form.get("fuel")),
-          color: String(form.get("color") || "") || null,
-          bodyType: String(form.get("bodyType") || "") || null,
-          drive: String(form.get("drive") || "") || null,
-          sellingPrice: Number(form.get("sellingPrice")),
-          bookingDepositKsh: Number(form.get("bookingDepositKsh")),
-          statusBadge: "PURCHASED",
-          chassisNumber: String(form.get("chassisNumber") || "") || null,
-          etaDate: String(form.get("etaDate") || "") || null,
-          description: String(form.get("description") || "") || null,
-          sourceCountry: String(form.get("sourceCountry") || "") || null,
-          sourceSeller: String(form.get("sourceSeller") || "") || null,
-          titleStatus: String(form.get("titleStatus") || "") || null,
-          logbookNumber: String(form.get("logbookNumber") || "") || null,
-          importEntryNumber:
-            String(form.get("importEntryNumber") || "") || null,
-          conditionGrade: String(form.get("conditionGrade") || "") || null,
-          accidentHistory: String(form.get("accidentHistory") || "") || null,
-          serviceHistory: String(form.get("serviceHistory") || "") || null,
-          inspectionNotes: String(form.get("inspectionNotes") || "") || null,
-          cifPurchasePrice: costs.cif,
-          kraImportDuty: costs.duty,
-          portClearanceFees: costs.port,
-          flatbedTransport: costs.transport,
-          brokerWholesalePrice: Number(tradeTerms.wholesalePrice),
-          brokerCommissionRatePercent: Number(tradeTerms.commissionRate),
-          images,
-        },
+        data: { ...readVehicleForm(form), images },
       });
       images = [];
-      formElement.reset();
       setImageFiles([]);
       toast.success(
         `Vehicle saved. Total true cost: ${formatKsh(result.totalTrueCostKsh)}.`,
@@ -1583,13 +2127,6 @@ function CostingDialog({
     setImageFiles((current) => [...current, ...selected]);
   }
 
-  const costInputs = [
-    { key: "cif" as const, label: "CIF Price (KSh)" },
-    { key: "duty" as const, label: "KRA Duty (KSh)" },
-    { key: "port" as const, label: "Port Fees (KSh)" },
-    { key: "transport" as const, label: "Local Transport (KSh)" },
-  ];
-
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
@@ -1600,302 +2137,57 @@ function CostingDialog({
             vehicle is saved to your assigned yard.
           </DialogDescription>
         </DialogHeader>
-        <form onSubmit={submit} className="space-y-5">
-          <h3 className="text-sm font-semibold">
-            Basic vehicle identification &amp; specs
-          </h3>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="space-y-1 text-sm font-medium">
-              Brand
-              <input
-                name="brand"
-                required
-                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-              />
-            </label>
-            <label className="space-y-1 text-sm font-medium">
-              Model
-              <input
-                name="model"
-                required
-                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-              />
-            </label>
-            <label className="space-y-1 text-sm font-medium">
-              Year
-              <input
-                name="year"
-                type="number"
-                min="1900"
-                max="2100"
-                required
-                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-              />
-            </label>
-            <label className="space-y-1 text-sm font-medium">
-              Mileage (km)
-              <input
-                name="mileageKm"
-                type="number"
-                min="0"
-                defaultValue="0"
-                required
-                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-              />
-            </label>
-            <label className="space-y-1 text-sm font-medium">
-              Engine (cc)
-              <input
-                name="engineCc"
-                type="number"
-                min="1"
-                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-              />
-            </label>
-            <label className="space-y-1 text-sm font-medium">
-              Transmission
-              <input
-                name="transmission"
-                defaultValue="Automatic"
-                required
-                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-              />
-            </label>
-            <label className="space-y-1 text-sm font-medium">
-              Fuel
-              <input
-                name="fuel"
-                defaultValue="Petrol"
-                required
-                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-              />
-            </label>
-            <label className="space-y-1 text-sm font-medium">
-              Color
-              <input
-                name="color"
-                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-              />
-            </label>
-            <label className="space-y-1 text-sm font-medium">
-              Body type
-              <input
-                name="bodyType"
-                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-              />
-            </label>
-            <label className="space-y-1 text-sm font-medium">
-              Drive
-              <input
-                name="drive"
-                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-              />
-            </label>
-            <label className="space-y-1 text-sm font-medium">
-              Selling price (KSh)
-              <input
-                name="sellingPrice"
-                type="number"
-                min="1"
-                required
-                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-              />
-            </label>
-            <label className="space-y-1 text-sm font-medium sm:col-span-2">
-              Chassis number
-              <input
-                name="chassisNumber"
-                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-              />
-            </label>
-            <label className="space-y-1 text-sm font-medium">
-              ETA date
-              <input
-                name="etaDate"
-                type="date"
-                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-              />
-            </label>
-            <h3 className="text-sm font-semibold sm:col-span-2">
-              Legal, title &amp; source documentation
-            </h3>
-            {[
-              ["sourceCountry", "Source country"],
-              ["sourceSeller", "Source seller / auction"],
-              ["titleStatus", "Title status"],
-              ["logbookNumber", "Logbook number"],
-              ["importEntryNumber", "Import entry number"],
-            ].map(([name, label]) => (
-              <label key={name} className="space-y-1 text-sm font-medium">
-                {label}
-                <input
-                  name={name}
-                  className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-                />
-              </label>
-            ))}
-            <h3 className="text-sm font-semibold sm:col-span-2">
-              Condition &amp; media
-            </h3>
-            <label className="space-y-1 text-sm font-medium">
-              Condition grade
-              <input
-                name="conditionGrade"
-                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-              />
-            </label>
-            <label className="space-y-1 text-sm font-medium">
-              Accident history
-              <textarea
-                name="accidentHistory"
-                className="min-h-20 w-full rounded-lg border bg-background px-3 py-2 font-normal"
-              />
-            </label>
-            <label className="space-y-1 text-sm font-medium">
-              Service history
-              <textarea
-                name="serviceHistory"
-                className="min-h-20 w-full rounded-lg border bg-background px-3 py-2 font-normal"
-              />
-            </label>
-            <label className="space-y-1 text-sm font-medium">
-              Inspection notes
-              <textarea
-                name="inspectionNotes"
-                className="min-h-20 w-full rounded-lg border bg-background px-3 py-2 font-normal"
-              />
-            </label>
-            <label className="space-y-1 text-sm font-medium sm:col-span-2">
-              Listing description
-              <textarea
-                name="description"
-                maxLength={2000}
-                className="min-h-20 w-full rounded-lg border bg-background px-3 py-2 font-normal"
-              />
-            </label>
-            <label className="space-y-1 text-sm font-medium sm:col-span-2">
-              Vehicle images
-              <input
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                multiple
-                onChange={(event) => {
-                  addImageFiles(event.currentTarget.files);
-                  event.currentTarget.value = "";
-                }}
-                className="block w-full rounded-lg border bg-background px-3 py-2 font-normal file:mr-3 file:rounded-md file:border-0 file:bg-muted file:px-3 file:py-1.5 file:text-sm file:font-medium"
-              />
-              <span className="block text-xs font-normal text-muted-foreground">
-                JPEG, PNG, or WebP · up to 10 MB each · maximum 12 images
-              </span>
-            </label>
-            {imageFiles.length > 0 && (
-              <ul className="space-y-2 sm:col-span-2">
-                {imageFiles.map((file, index) => (
-                  <li
-                    key={`${file.name}-${file.lastModified}-${index}`}
-                    className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2 text-sm"
-                  >
-                    <span className="min-w-0 truncate">{file.name}</span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setImageFiles((current) =>
-                          current.filter((_, fileIndex) => fileIndex !== index),
-                        )
-                      }
-                      className="shrink-0 text-xs font-semibold text-destructive"
-                      aria-label={`Remove ${file.name}`}
-                    >
-                      Remove
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {costInputs.map(({ key, label }) => (
-              <label key={key} className="space-y-1 text-sm font-medium">
-                {label}
-                <input
-                  name={
-                    key === "cif"
-                      ? "cifPurchasePrice"
-                      : key === "duty"
-                        ? "kraImportDuty"
-                        : key === "port"
-                          ? "portClearanceFees"
-                          : "flatbedTransport"
-                  }
-                  type="number"
-                  min="0"
-                  value={costs[key] || ""}
-                  onChange={(event) => updateCost(key, event.target.value)}
-                  className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-                />
-              </label>
-            ))}
-          </div>
-          <h3 className="text-sm font-semibold">
-            Financial &amp; pricing data
-          </h3>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="space-y-1 text-sm font-medium">
-              Broker wholesale price (KSh)
-              <input
-                type="number"
-                min="0"
-                step="1"
-                required
-                value={tradeTerms.wholesalePrice}
-                onChange={(event) =>
-                  setTradeTerms((current) => ({
-                    ...current,
-                    wholesalePrice: event.target.value,
-                  }))
-                }
-                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-              />
-            </label>
-            <label className="space-y-1 text-sm font-medium">
-              Broker commission rate (%)
-              <input
-                type="number"
-                min="0"
-                max="100"
-                step="0.01"
-                required
-                value={tradeTerms.commissionRate}
-                onChange={(event) =>
-                  setTradeTerms((current) => ({
-                    ...current,
-                    commissionRate: event.target.value,
-                  }))
-                }
-                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-              />
-            </label>
-          </div>
-          <div className="rounded-xl bg-muted p-4">
-            <p className="text-sm font-medium text-muted-foreground">
-              Total True Cost
-            </p>
-            <p className="mt-1 text-2xl font-bold text-primary">
-              {formatKsh(total)}
-            </p>
-          </div>
-          <label className="block space-y-1 text-sm font-medium">
-            Booking deposit (KSh)
-            <input
-              name="bookingDepositKsh"
-              type="number"
-              min="0"
-              defaultValue="100000"
-              required
-              className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-            />
-          </label>
+        <form onSubmit={submit} className="space-y-6">
+          <VehicleFormFields
+            stages={stages}
+            allowVideoUrl={allowVideoUrl}
+            mediaSlot={
+              <div className="space-y-2">
+                <label className="block space-y-1 text-sm font-medium">
+                  Vehicle images
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    multiple
+                    onChange={(event) => {
+                      addImageFiles(event.currentTarget.files);
+                      event.currentTarget.value = "";
+                    }}
+                    className="block w-full rounded-lg border bg-background px-3 py-2 font-normal file:mr-3 file:rounded-md file:border-0 file:bg-muted file:px-3 file:py-1.5 file:text-sm file:font-medium"
+                  />
+                  <span className="block text-xs font-normal text-muted-foreground">
+                    JPEG, PNG, or WebP · up to 10 MB each · maximum 12 images
+                  </span>
+                </label>
+                {imageFiles.length > 0 && (
+                  <ul className="space-y-2">
+                    {imageFiles.map((file, index) => (
+                      <li
+                        key={`${file.name}-${file.lastModified}-${index}`}
+                        className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2 text-sm"
+                      >
+                        <span className="min-w-0 truncate">{file.name}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setImageFiles((current) =>
+                              current.filter(
+                                (_, fileIndex) => fileIndex !== index,
+                              ),
+                            )
+                          }
+                          className="shrink-0 text-xs font-semibold text-destructive"
+                          aria-label={`Remove ${file.name}`}
+                        >
+                          Remove
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            }
+          />
           <button
             type="submit"
             disabled={busy}
@@ -1903,7 +2195,7 @@ function CostingDialog({
           >
             {busy ? "Saving…" : "Save vehicle and costs"}
           </button>
-        </form>
+        </form>{" "}
       </DialogContent>
     </Dialog>
   );

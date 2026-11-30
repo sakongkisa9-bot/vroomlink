@@ -1,61 +1,132 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { SiteHeader } from "@/components/SiteHeader";
+import { PromoVideoReelButton } from "@/components/PromoVideoReelButton";
 import { MetricCard, PortalShell } from "@/components/PortalShell";
+import { SubscriptionExpiredScreen } from "@/components/SubscriptionExpiredScreen";
 import { formatKsh } from "@/lib/format";
 import {
   getBrokerDashboard,
+  resolveAuthenticatedPortalAccess,
   submitBrokerLead,
 } from "@/lib/railway-admin.functions";
+import { buildReferralUrl, buildWhatsAppPitch } from "@/lib/broker-share";
+import {
+  BROKER_LEAD_STATUS_LABEL,
+  BROKER_LEAD_STATUS_STYLE,
+} from "@/lib/deals";
 
 export const Route = createFileRoute("/broker")({
   head: () => ({ meta: [{ title: "Broker Dashboard | VroomLink" }] }),
-  component: BrokerDashboard,
+  component: () => <BrokerDashboard />,
 });
 
-function BrokerDashboard() {
+export function BrokerDashboard({ initialYardId }: { initialYardId?: string }) {
   const loadDashboard = useServerFn(getBrokerDashboard);
+  const loadPortalAccess = useServerFn(resolveAuthenticatedPortalAccess);
   const saveLead = useServerFn(submitBrokerLead);
   const [dashboard, setDashboard] = useState<Awaited<
     ReturnType<typeof getBrokerDashboard>
   > | null>(null);
   const [loading, setLoading] = useState(false);
+  const [lockedYardName, setLockedYardName] = useState<string | null>(null);
+  const [lockedYardSlug, setLockedYardSlug] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [selectedCarId, setSelectedCarId] = useState("");
+  const [selectedYardId, setSelectedYardId] = useState(initialYardId ?? "");
+  const [inventorySearch, setInventorySearch] = useState("");
+  const [availabilityFilter, setAvailabilityFilter] = useState<
+    "available" | "reserved" | "transit" | "sold"
+  >("available");
+  const [makeFilter, setMakeFilter] = useState("All Makes");
+  const [dismissedAlert, setDismissedAlert] = useState(false);
+  const leadStatusesRef = useRef<Record<string, string>>({});
+  const autoLoadedYardId = useRef<string | null>(null);
 
-  async function refreshDashboard(showToast = true) {
-    setLoading(true);
-    try {
-      const result = await loadDashboard();
-      setDashboard(result);
-      setSelectedCarId((current) =>
-        result.cars.some((car) => car.id === current)
-          ? current
-          : (result.cars[0]?.id ?? ""),
-      );
-      if (showToast) toast.success("Live broker records loaded.");
-    } catch (error) {
-      setDashboard(null);
-      console.error("Could not load broker dashboard", error);
-      toast.error(
-        error instanceof Error
-          ? error.message
-          : "Could not load broker records. Sign in as an active broker.",
-      );
-    } finally {
-      setLoading(false);
-    }
-  }
+  const refreshDashboard = useCallback(
+    async (showToast = true) => {
+      setLoading(true);
+      try {
+        const access = await loadPortalAccess();
+        const yardId = initialYardId || selectedYardId;
+        const lockedYard = access.yards.find(
+          (yard) =>
+            yard.role === "BROKER" &&
+            yard.subscriptionLocked &&
+            (!yardId || yard.dealerId === yardId),
+        );
+        if (lockedYard) {
+          setLockedYardName(lockedYard.yardName);
+          setLockedYardSlug(lockedYard.slug);
+          setDashboard(null);
+          return;
+        }
+        setLockedYardName(null);
+        setLockedYardSlug(null);
+        const result = await loadDashboard({
+          data: { yardId: initialYardId || selectedYardId || undefined },
+        });
+        setSelectedYardId(result.dealerId);
+        setDashboard(result);
+        setSelectedCarId((current) =>
+          result.cars.some(
+            (car) =>
+              car.id === current &&
+              car.is_available &&
+              !car.is_reserved &&
+              !car.sold_at,
+          )
+            ? current
+            : (result.cars.find(
+                (car) => car.is_available && !car.is_reserved && !car.sold_at,
+              )?.id ?? ""),
+        );
+        if (showToast) toast.success("Live broker records loaded.");
+      } catch (error) {
+        setDashboard(null);
+        setLockedYardName(null);
+        setLockedYardSlug(null);
+        console.error("Could not load broker dashboard", error);
+        toast.error(
+          error instanceof Error
+            ? error.message
+            : "Could not load broker records. Sign in as an active broker.",
+        );
+      } finally {
+        setLoading(false);
+      }
+    },
+    [initialYardId, loadDashboard, loadPortalAccess, selectedYardId],
+  );
+
+  useEffect(() => {
+    const yardId = initialYardId ?? "";
+    if (autoLoadedYardId.current === yardId) return;
+    autoLoadedYardId.current = yardId;
+    void refreshDashboard(false);
+  }, [initialYardId, refreshDashboard]);
 
   async function copyReferralLink(vehicleId: string) {
     if (!dashboard) return;
-    const url = new URL(`/cars/${vehicleId}`, window.location.origin);
-    url.searchParams.set("yard", dashboard.yardSlug);
-    url.searchParams.set("ref", dashboard.brokerWorkerId);
+    const vehicle = dashboard.cars.find((car) => car.id === vehicleId);
+    if (!vehicle) return;
+    const url = buildReferralUrl(
+      window.location.origin,
+      { id: vehicle.id },
+      dashboard.yardSlug,
+      dashboard.brokerWorkerId,
+    );
     try {
-      await navigator.clipboard.writeText(url.toString());
+      await navigator.clipboard.writeText(url);
       toast.success("Referral link copied.");
     } catch (error) {
       console.error("Could not copy broker referral link", error);
@@ -63,9 +134,106 @@ function BrokerDashboard() {
     }
   }
 
+  async function copyWhatsAppPitch(vehicleId: string) {
+    if (!dashboard) return;
+    const vehicle = dashboard.cars.find((car) => car.id === vehicleId);
+    if (!vehicle) return;
+    const referralUrl = buildReferralUrl(
+      window.location.origin,
+      { id: vehicle.id },
+      dashboard.yardSlug,
+      dashboard.brokerWorkerId,
+    );
+    const pitch = buildWhatsAppPitch(
+      {
+        id: vehicle.id,
+        brand: vehicle.brand,
+        model: vehicle.model,
+        year: vehicle.year,
+        selling_price: vehicle.selling_price,
+        mileage_km: vehicle.mileage_km,
+        transmission: vehicle.transmission,
+        fuel: vehicle.fuel,
+        stage_name: vehicle.stage_name,
+        is_available: vehicle.is_available,
+        eta_date: vehicle.eta_date,
+      },
+      dashboard.yardName,
+      referralUrl,
+    );
+    try {
+      await navigator.clipboard.writeText(pitch);
+      toast.success("WhatsApp pitch copied.");
+    } catch (error) {
+      console.error("Could not copy WhatsApp pitch", error);
+      toast.error("Clipboard access is unavailable in this browser.");
+    }
+  }
+
+  useEffect(() => {
+    if (!dashboard) return;
+    const nextStatuses = Object.fromEntries(
+      dashboard.leads.map((lead) => [lead.id, lead.status]),
+    );
+    for (const lead of dashboard.leads) {
+      const previous = leadStatusesRef.current[lead.id];
+      if (previous && previous !== lead.status) {
+        toast.info(
+          `${lead.customer_name} lead: ${BROKER_LEAD_STATUS_LABEL[lead.status] ?? lead.status}`,
+        );
+      }
+    }
+    leadStatusesRef.current = nextStatuses;
+  }, [dashboard]);
+
+  const makes = useMemo(
+    () => [
+      "All Makes",
+      ...Array.from(
+        new Set((dashboard?.cars ?? []).map((car) => car.brand)),
+      ).sort(),
+    ],
+    [dashboard],
+  );
+
+  const filteredCars = useMemo(() => {
+    if (!dashboard) return [];
+    const query = inventorySearch.trim().toLowerCase();
+    return dashboard.cars.filter((vehicle) => {
+      const matchesSearch =
+        !query ||
+        `${vehicle.year} ${vehicle.brand} ${vehicle.model}`
+          .toLowerCase()
+          .includes(query);
+      const matchesMake =
+        makeFilter === "All Makes" || vehicle.brand === makeFilter;
+      const matchesAvailability =
+        availabilityFilter === "available"
+          ? vehicle.is_available && !vehicle.is_reserved && !vehicle.sold_at
+          : availabilityFilter === "reserved"
+            ? Boolean(vehicle.is_reserved) && !vehicle.sold_at
+            : availabilityFilter === "transit"
+              ? !vehicle.is_available && !vehicle.sold_at
+              : Boolean(vehicle.sold_at);
+      return matchesSearch && matchesMake && matchesAvailability;
+    });
+  }, [dashboard, inventorySearch, makeFilter, availabilityFilter]);
+
+  const vehicleAlert = useMemo(() => {
+    if (!dashboard || dismissedAlert) return null;
+    const leadCarIds = new Set(dashboard.leads.map((lead) => lead.car_id));
+    return (
+      dashboard.cars.find(
+        (vehicle) =>
+          leadCarIds.has(vehicle.id) &&
+          (vehicle.is_reserved || Boolean(vehicle.sold_at)),
+      ) ?? null
+    );
+  }, [dashboard, dismissedAlert]);
+
   async function handleSubmitLead(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selectedCarId) {
+    if (!dashboard || !selectedCarId) {
       toast.error("Select an available broker-enabled vehicle.");
       return;
     }
@@ -75,6 +243,7 @@ function BrokerDashboard() {
     try {
       await saveLead({
         data: {
+          yardId: selectedYardId || dashboard.dealerId,
           carId: selectedCarId,
           customerName: String(form.get("customerName")),
           customerPhone: String(form.get("customerPhone")),
@@ -95,6 +264,16 @@ function BrokerDashboard() {
     }
   }
 
+  if (lockedYardName) {
+    return (
+      <SubscriptionExpiredScreen
+        owner={false}
+        yardName={lockedYardName}
+        yardSlug={lockedYardSlug ?? undefined}
+      />
+    );
+  }
+
   if (!dashboard) {
     return (
       <div className="min-h-screen bg-background">
@@ -106,8 +285,9 @@ function BrokerDashboard() {
             </p>
             <h1 className="mt-3 text-3xl font-bold">Broker Workspace</h1>
             <p className="mt-3 text-sm text-muted-foreground">
-              Load your assigned workspace to see inventory, leads, and
-              commissions.
+              {loading
+                ? "Loading your assigned workspace…"
+                : "Load your assigned workspace to see inventory, leads, and commissions."}
             </p>
             <button
               type="button"
@@ -125,10 +305,71 @@ function BrokerDashboard() {
 
   return (
     <PortalShell
+      yardSlug={dashboard?.yardSlug}
       title="Broker Workspace"
       description="Your private yard inventory, customer leads, and completed-sale commissions."
     >
+      {vehicleAlert && (
+        <div className="mb-6 flex items-start justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm">
+          <p>
+            <strong>Heads up:</strong> {vehicleAlert.year} {vehicleAlert.brand}{" "}
+            {vehicleAlert.model} (which you have an active lead on) was marked{" "}
+            <strong>
+              {vehicleAlert.sold_at ? "Sold" : "Reserved / On Hold"}
+            </strong>
+            .
+          </p>
+          <button
+            type="button"
+            onClick={() => setDismissedAlert(true)}
+            className="shrink-0 rounded px-2 py-1 text-xs font-semibold hover:bg-amber-500/10"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
       <div className="mb-6 flex justify-end">
+        {dashboard.yards.length > 1 && (
+          <label className="mr-auto flex items-center gap-2 text-sm font-semibold">
+            Yard
+            <select
+              value={selectedYardId}
+              onChange={(event) => {
+                setSelectedYardId(event.target.value);
+                void (async () => {
+                  setLoading(true);
+                  try {
+                    const result = await loadDashboard({
+                      data: { yardId: event.target.value },
+                    });
+                    setDashboard(result);
+                    setSelectedCarId(
+                      result.cars.find(
+                        (car) =>
+                          car.is_available && !car.is_reserved && !car.sold_at,
+                      )?.id ?? "",
+                    );
+                  } catch (error) {
+                    toast.error(
+                      error instanceof Error
+                        ? error.message
+                        : "Could not switch yards.",
+                    );
+                  } finally {
+                    setLoading(false);
+                  }
+                })();
+              }}
+              className="h-10 rounded-lg border bg-card px-3"
+            >
+              {dashboard.yards.map((yard) => (
+                <option key={yard.id} value={yard.id}>
+                  {yard.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <button
           type="button"
           onClick={() => void refreshDashboard()}
@@ -152,7 +393,7 @@ function BrokerDashboard() {
         />
       </section>
 
-      <section className="mt-8 rounded-2xl border bg-card p-5 shadow-sm">
+      <section className="vroom-card mt-8 p-5">
         <div className="mb-4">
           <h2 className="text-xl font-semibold">Private broker inventory</h2>
           <p className="mt-1 text-sm text-muted-foreground">
@@ -160,8 +401,55 @@ function BrokerDashboard() {
             public catalog data.
           </p>
         </div>
+        <div className="mb-4 space-y-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <input
+              type="search"
+              value={inventorySearch}
+              onChange={(event) => setInventorySearch(event.target.value)}
+              placeholder="Search make, model, or year..."
+              className="h-10 min-w-[220px] flex-1 rounded-lg border bg-background px-3 text-sm outline-none focus:ring-2 focus:ring-ring"
+            />
+            <select
+              value={makeFilter}
+              onChange={(event) => setMakeFilter(event.target.value)}
+              className="h-10 rounded-lg border bg-background px-3 text-sm"
+            >
+              {makes.map((make) => (
+                <option key={make} value={make}>
+                  {make}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {[
+              ["available", "Available (In Yard)"],
+              ["reserved", "Reserved / On Hold"],
+              ["transit", "In Transit / Pre-Order"],
+              ["sold", "Recently Sold (7 days)"],
+            ].map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                onClick={() =>
+                  setAvailabilityFilter(
+                    value as "available" | "reserved" | "transit" | "sold",
+                  )
+                }
+                className={`rounded-full px-3 py-1.5 text-xs font-semibold ${
+                  availabilityFilter === value
+                    ? "bg-primary text-primary-foreground"
+                    : "border bg-background hover:bg-accent"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[720px] text-left text-sm">
+          <table className="vroom-table w-full min-w-[720px] text-left text-sm">
             <thead className="border-b text-xs uppercase tracking-wide text-muted-foreground">
               <tr>
                 <th className="px-3 py-3 font-semibold">Vehicle</th>
@@ -172,32 +460,88 @@ function BrokerDashboard() {
               </tr>
             </thead>
             <tbody className="divide-y">
-              {dashboard?.cars.map((vehicle) => (
-                <tr key={vehicle.id}>
-                  <td className="px-3 py-4 font-medium">
-                    {vehicle.year} {vehicle.brand} {vehicle.model}
-                  </td>
-                  <td className="px-3 py-4">
-                    {formatKsh(Number(vehicle.selling_price))}
-                  </td>
-                  <td className="px-3 py-4">
-                    {formatKsh(Number(vehicle.wholesale_price))}
-                  </td>
-                  <td className="px-3 py-4 font-semibold text-primary">
-                    {Number(vehicle.broker_commission_rate_percent)}%
-                  </td>
-                  <td className="px-3 py-4">
-                    <button
-                      type="button"
-                      onClick={() => void copyReferralLink(vehicle.id)}
-                      className="rounded-lg border px-3 py-2 text-xs font-semibold transition hover:bg-accent"
-                    >
-                      Generate Referral Link
-                    </button>
-                  </td>
-                </tr>
-              ))}
-              {dashboard?.cars.length === 0 && (
+              {filteredCars.map((vehicle) => {
+                const sold = Boolean(vehicle.sold_at);
+                const status = sold
+                  ? "Sold"
+                  : vehicle.is_reserved
+                    ? "Reserved"
+                    : vehicle.is_available
+                      ? "In Yard — Ready"
+                      : "Pre-Order / In Transit";
+                return (
+                  <tr
+                    key={vehicle.id}
+                    className={sold ? "bg-muted/40 text-muted-foreground" : ""}
+                  >
+                    <td className="px-3 py-4 font-medium">
+                      <div>
+                        {vehicle.year} {vehicle.brand} {vehicle.model}
+                      </div>
+                      <span
+                        className={`mt-1 inline-flex rounded-full px-2 py-0.5 text-xs font-semibold ${
+                          sold
+                            ? "bg-red-500/15 text-red-700 dark:text-red-400"
+                            : vehicle.is_reserved
+                              ? "bg-amber-500/15 text-amber-700 dark:text-amber-400"
+                              : vehicle.is_available
+                                ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+                                : "bg-sky-500/15 text-sky-700 dark:text-sky-400"
+                        }`}
+                      >
+                        {status}
+                      </span>
+                    </td>
+                    <td className="px-3 py-4">
+                      <span className="tabular-nums">
+                        {formatKsh(Number(vehicle.selling_price))}
+                      </span>
+                    </td>
+                    <td className="px-3 py-4">
+                      <span className="tabular-nums">
+                        {formatKsh(Number(vehicle.wholesale_price))}
+                      </span>
+                    </td>
+                    <td className="px-3 py-4 font-semibold text-primary">
+                      {Number(vehicle.broker_commission_rate_percent)}%
+                    </td>
+                    <td className="px-3 py-4">
+                      <div className="flex flex-nowrap gap-2">
+                        <button
+                          type="button"
+                          disabled={sold || vehicle.is_reserved}
+                          onClick={() => void copyReferralLink(vehicle.id)}
+                          className="whitespace-nowrap rounded-lg border px-3 py-2 text-xs font-semibold transition hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          Generate Referral Link
+                        </button>
+                        <button
+                          type="button"
+                          disabled={sold || vehicle.is_reserved}
+                          onClick={() => void copyWhatsAppPitch(vehicle.id)}
+                          className="whitespace-nowrap rounded-lg border px-3 py-2 text-xs font-semibold text-primary transition hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          Copy WhatsApp Pitch
+                        </button>
+                      </div>
+                      <div className="mt-2">
+                        <PromoVideoReelButton
+                          vehicle={{
+                            year: vehicle.year,
+                            make: vehicle.brand,
+                            model: vehicle.model,
+                            priceKsh: Number(vehicle.selling_price),
+                            images: vehicle.images,
+                          }}
+                          yardName={dashboard.yardName}
+                          allowed={dashboard.allowAutoVideoReel}
+                        />
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+              {filteredCars.length === 0 && (
                 <tr>
                   <td
                     colSpan={5}
@@ -220,8 +564,8 @@ function BrokerDashboard() {
         >
           <h2 className="text-xl font-semibold">Submit Customer Lead</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Customer contact details are visible only to this salesperson and
-            authorized yard staff.
+            Customer contact details are visible only to you and the yard&apos;s
+            manager/owner.
           </p>
           <div className="mt-5 space-y-4">
             <label className="block space-y-1.5 text-sm font-medium">
@@ -251,14 +595,24 @@ function BrokerDashboard() {
                 disabled={!dashboard?.cars.length}
                 className="h-10 w-full rounded-lg border bg-background px-3 font-normal outline-none focus:ring-2 focus:ring-ring disabled:opacity-50"
               >
-                {dashboard?.cars.map((vehicle) => (
-                  <option key={vehicle.id} value={vehicle.id}>
-                    {vehicle.year} {vehicle.brand} {vehicle.model}
-                  </option>
-                ))}
-                {!dashboard?.cars.length && (
-                  <option value="">No available vehicles</option>
-                )}
+                {dashboard?.cars
+                  .filter(
+                    (vehicle) =>
+                      vehicle.is_available &&
+                      !vehicle.is_reserved &&
+                      !vehicle.sold_at,
+                  )
+                  .map((vehicle) => (
+                    <option key={vehicle.id} value={vehicle.id}>
+                      {vehicle.year} {vehicle.brand} {vehicle.model}
+                    </option>
+                  ))}
+                {!dashboard?.cars.some(
+                  (vehicle) =>
+                    vehicle.is_available &&
+                    !vehicle.is_reserved &&
+                    !vehicle.sold_at,
+                ) && <option value="">No available vehicles</option>}
               </select>
             </label>
           </div>
@@ -284,7 +638,7 @@ function BrokerDashboard() {
                     </p>
                   </div>
                   <span className="rounded-full bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary">
-                    {lead.status}
+                    {BROKER_LEAD_STATUS_LABEL[lead.status] ?? lead.status}
                   </span>
                 </div>
                 <p className="mt-2 text-sm">
@@ -304,14 +658,14 @@ function BrokerDashboard() {
         </section>
       </div>
 
-      <section className="mt-8 rounded-2xl border bg-card p-5 shadow-sm">
+      <section className="vroom-card mt-8 p-5">
         <h2 className="text-xl font-semibold">Completed-sale commissions</h2>
         <p className="mt-1 text-sm text-muted-foreground">
           Commission amounts are calculated by the database from each recorded
           final sale price.
         </p>
         <div className="mt-4 overflow-x-auto">
-          <table className="w-full min-w-[640px] text-left text-sm">
+          <table className="vroom-table w-full min-w-[640px] text-left text-sm">
             <thead className="border-b text-xs uppercase tracking-wide text-muted-foreground">
               <tr>
                 <th className="px-3 py-3 font-semibold">Vehicle</th>
@@ -319,6 +673,7 @@ function BrokerDashboard() {
                 <th className="px-3 py-3 font-semibold">Rate</th>
                 <th className="px-3 py-3 font-semibold">Commission earned</th>
                 <th className="px-3 py-3 font-semibold">Completed</th>
+                <th className="px-3 py-3 font-semibold">Status</th>
               </tr>
             </thead>
             <tbody className="divide-y">
@@ -327,24 +682,35 @@ function BrokerDashboard() {
                   <td className="px-3 py-4 font-medium">
                     {commission.year} {commission.brand} {commission.model}
                   </td>
-                  <td className="px-3 py-4">
+                  <td className="px-3 py-4 tabular-nums">
                     {formatKsh(Number(commission.final_sale_price))}
                   </td>
                   <td className="px-3 py-4">
                     {Number(commission.commission_rate_percent)}%
                   </td>
-                  <td className="px-3 py-4 font-semibold text-primary">
+                  <td className="px-3 py-4 font-semibold tabular-nums text-primary">
                     {formatKsh(Number(commission.commission_amount))}
                   </td>
                   <td className="px-3 py-4">
                     {new Date(commission.sold_at).toLocaleDateString("en-KE")}
+                  </td>
+                  <td className="px-3 py-4">
+                    {commission.broker_commission_paid_at ? (
+                      <span className="inline-flex rounded-full bg-emerald-500/15 px-2.5 py-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                        Paid
+                      </span>
+                    ) : (
+                      <span className="inline-flex rounded-full bg-amber-500/15 px-2.5 py-1 text-xs font-semibold text-amber-700 dark:text-amber-400">
+                        Pending
+                      </span>
+                    )}
                   </td>
                 </tr>
               ))}
               {dashboard?.commissions.length === 0 && (
                 <tr>
                   <td
-                    colSpan={5}
+                    colSpan={6}
                     className="px-3 py-6 text-center text-muted-foreground"
                   >
                     No completed-sale commissions have been recorded.

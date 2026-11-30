@@ -87,7 +87,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       meta: [
         { charSet: "utf-8" },
         { name: "viewport", content: "width=device-width, initial-scale=1" },
-        { name: "theme-color", content: "#2952cc" },
+        { name: "theme-color", content: "#14b8a6" },
         { title: "VroomLink — Cars in Kenya" },
         {
           name: "description",
@@ -163,7 +163,8 @@ function RootComponent() {
   const isPublicMarketPath =
     pathname === "/" ||
     pathname.startsWith("/cars/") ||
-    pathname.startsWith("/yard/");
+    pathname.startsWith("/yard/") ||
+    pathname.startsWith("/y/");
 
   if (!systemActive && pathname !== "/developer") {
     return isPublicMarketPath ? (

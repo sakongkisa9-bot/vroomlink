@@ -17,9 +17,16 @@ import { Route as ManagerRouteImport } from './routes/manager'
 import { Route as SalespersonRouteImport } from './routes/salesperson'
 import { Route as ApiVehicleImagesRouteImport } from './routes/api.vehicle-images'
 import { Route as CarsIdRouteImport } from './routes/cars.$id'
+import { Route as YSlugRouteImport } from './routes/y.$slug'
 import { Route as YardSlugRouteImport } from './routes/yard.$slug'
 import { Route as ApiAuthSplatRouteImport } from './routes/api.auth.$'
 import { Route as ApiVehicleImagesIdRouteImport } from './routes/api.vehicle-images.$id'
+import { Route as ApiWebhooksMpesaRouteImport } from './routes/api.webhooks.mpesa'
+import { Route as ApiWebhooksPaystackRouteImport } from './routes/api.webhooks.paystack'
+import { Route as YSlugIndexRouteImport } from './routes/y.$slug.index'
+import { Route as YSlugRoleRouteImport } from './routes/y.$slug.$role'
+import { Route as ApiBillingMpesaStkpushRouteImport } from './routes/api.billing.mpesa.stkpush'
+import { Route as ApiBillingPaystackInitializeRouteImport } from './routes/api.billing.paystack.initialize'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -61,6 +68,11 @@ const CarsIdRoute = CarsIdRouteImport.update({
   path: '/cars/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const YSlugRoute = YSlugRouteImport.update({
+  id: '/y/$slug',
+  path: '/y/$slug',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const YardSlugRoute = YardSlugRouteImport.update({
   id: '/yard/$slug',
   path: '/yard/$slug',
@@ -76,6 +88,37 @@ const ApiVehicleImagesIdRoute = ApiVehicleImagesIdRouteImport.update({
   path: '/$id',
   getParentRoute: () => ApiVehicleImagesRoute,
 } as any)
+const ApiWebhooksMpesaRoute = ApiWebhooksMpesaRouteImport.update({
+  id: '/api/webhooks/mpesa',
+  path: '/api/webhooks/mpesa',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiWebhooksPaystackRoute = ApiWebhooksPaystackRouteImport.update({
+  id: '/api/webhooks/paystack',
+  path: '/api/webhooks/paystack',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const YSlugIndexRoute = YSlugIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => YSlugRoute,
+} as any)
+const YSlugRoleRoute = YSlugRoleRouteImport.update({
+  id: '/$role',
+  path: '/$role',
+  getParentRoute: () => YSlugRoute,
+} as any)
+const ApiBillingMpesaStkpushRoute = ApiBillingMpesaStkpushRouteImport.update({
+  id: '/api/billing/mpesa/stkpush',
+  path: '/api/billing/mpesa/stkpush',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiBillingPaystackInitializeRoute =
+  ApiBillingPaystackInitializeRouteImport.update({
+    id: '/api/billing/paystack/initialize',
+    path: '/api/billing/paystack/initialize',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -86,9 +129,16 @@ export interface FileRoutesByFullPath {
   '/salesperson': typeof SalespersonRoute
   '/api/vehicle-images': typeof ApiVehicleImagesRouteWithChildren
   '/cars/$id': typeof CarsIdRoute
+  '/y/$slug': typeof YSlugRouteWithChildren
   '/yard/$slug': typeof YardSlugRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/vehicle-images/$id': typeof ApiVehicleImagesIdRoute
+  '/api/webhooks/mpesa': typeof ApiWebhooksMpesaRoute
+  '/api/webhooks/paystack': typeof ApiWebhooksPaystackRoute
+  '/y/$slug/$role': typeof YSlugRoleRoute
+  '/y/$slug/': typeof YSlugIndexRoute
+  '/api/billing/mpesa/stkpush': typeof ApiBillingMpesaStkpushRoute
+  '/api/billing/paystack/initialize': typeof ApiBillingPaystackInitializeRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -102,6 +152,12 @@ export interface FileRoutesByTo {
   '/yard/$slug': typeof YardSlugRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/vehicle-images/$id': typeof ApiVehicleImagesIdRoute
+  '/api/webhooks/mpesa': typeof ApiWebhooksMpesaRoute
+  '/api/webhooks/paystack': typeof ApiWebhooksPaystackRoute
+  '/y/$slug/$role': typeof YSlugRoleRoute
+  '/y/$slug': typeof YSlugIndexRoute
+  '/api/billing/mpesa/stkpush': typeof ApiBillingMpesaStkpushRoute
+  '/api/billing/paystack/initialize': typeof ApiBillingPaystackInitializeRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -113,9 +169,16 @@ export interface FileRoutesById {
   '/salesperson': typeof SalespersonRoute
   '/api/vehicle-images': typeof ApiVehicleImagesRouteWithChildren
   '/cars/$id': typeof CarsIdRoute
+  '/y/$slug': typeof YSlugRouteWithChildren
   '/yard/$slug': typeof YardSlugRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/vehicle-images/$id': typeof ApiVehicleImagesIdRoute
+  '/api/webhooks/mpesa': typeof ApiWebhooksMpesaRoute
+  '/api/webhooks/paystack': typeof ApiWebhooksPaystackRoute
+  '/y/$slug/$role': typeof YSlugRoleRoute
+  '/y/$slug/': typeof YSlugIndexRoute
+  '/api/billing/mpesa/stkpush': typeof ApiBillingMpesaStkpushRoute
+  '/api/billing/paystack/initialize': typeof ApiBillingPaystackInitializeRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -128,9 +191,16 @@ export interface FileRouteTypes {
     | '/salesperson'
     | '/api/vehicle-images'
     | '/cars/$id'
+    | '/y/$slug'
     | '/yard/$slug'
     | '/api/auth/$'
     | '/api/vehicle-images/$id'
+    | '/api/webhooks/mpesa'
+    | '/api/webhooks/paystack'
+    | '/y/$slug/$role'
+    | '/y/$slug/'
+    | '/api/billing/mpesa/stkpush'
+    | '/api/billing/paystack/initialize'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -144,6 +214,12 @@ export interface FileRouteTypes {
     | '/yard/$slug'
     | '/api/auth/$'
     | '/api/vehicle-images/$id'
+    | '/api/webhooks/mpesa'
+    | '/api/webhooks/paystack'
+    | '/y/$slug/$role'
+    | '/y/$slug'
+    | '/api/billing/mpesa/stkpush'
+    | '/api/billing/paystack/initialize'
   id:
     | '__root__'
     | '/'
@@ -154,9 +230,16 @@ export interface FileRouteTypes {
     | '/salesperson'
     | '/api/vehicle-images'
     | '/cars/$id'
+    | '/y/$slug'
     | '/yard/$slug'
     | '/api/auth/$'
     | '/api/vehicle-images/$id'
+    | '/api/webhooks/mpesa'
+    | '/api/webhooks/paystack'
+    | '/y/$slug/$role'
+    | '/y/$slug/'
+    | '/api/billing/mpesa/stkpush'
+    | '/api/billing/paystack/initialize'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -168,8 +251,13 @@ export interface RootRouteChildren {
   SalespersonRoute: typeof SalespersonRoute
   ApiVehicleImagesRoute: typeof ApiVehicleImagesRouteWithChildren
   CarsIdRoute: typeof CarsIdRoute
+  YSlugRoute: typeof YSlugRouteWithChildren
   YardSlugRoute: typeof YardSlugRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
+  ApiWebhooksMpesaRoute: typeof ApiWebhooksMpesaRoute
+  ApiWebhooksPaystackRoute: typeof ApiWebhooksPaystackRoute
+  ApiBillingMpesaStkpushRoute: typeof ApiBillingMpesaStkpushRoute
+  ApiBillingPaystackInitializeRoute: typeof ApiBillingPaystackInitializeRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -230,6 +318,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof CarsIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/y/$slug': {
+      id: '/y/$slug'
+      path: '/y/$slug'
+      fullPath: '/y/$slug'
+      preLoaderRoute: typeof YSlugRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/yard/$slug': {
       id: '/yard/$slug'
       path: '/yard/$slug'
@@ -251,6 +346,48 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiVehicleImagesIdRouteImport
       parentRoute: typeof ApiVehicleImagesRoute
     }
+    '/api/webhooks/mpesa': {
+      id: '/api/webhooks/mpesa'
+      path: '/api/webhooks/mpesa'
+      fullPath: '/api/webhooks/mpesa'
+      preLoaderRoute: typeof ApiWebhooksMpesaRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/webhooks/paystack': {
+      id: '/api/webhooks/paystack'
+      path: '/api/webhooks/paystack'
+      fullPath: '/api/webhooks/paystack'
+      preLoaderRoute: typeof ApiWebhooksPaystackRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/y/$slug/': {
+      id: '/y/$slug/'
+      path: '/'
+      fullPath: '/y/$slug/'
+      preLoaderRoute: typeof YSlugIndexRouteImport
+      parentRoute: typeof YSlugRoute
+    }
+    '/y/$slug/$role': {
+      id: '/y/$slug/$role'
+      path: '/$role'
+      fullPath: '/y/$slug/$role'
+      preLoaderRoute: typeof YSlugRoleRouteImport
+      parentRoute: typeof YSlugRoute
+    }
+    '/api/billing/mpesa/stkpush': {
+      id: '/api/billing/mpesa/stkpush'
+      path: '/api/billing/mpesa/stkpush'
+      fullPath: '/api/billing/mpesa/stkpush'
+      preLoaderRoute: typeof ApiBillingMpesaStkpushRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/billing/paystack/initialize': {
+      id: '/api/billing/paystack/initialize'
+      path: '/api/billing/paystack/initialize'
+      fullPath: '/api/billing/paystack/initialize'
+      preLoaderRoute: typeof ApiBillingPaystackInitializeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -265,6 +402,18 @@ const ApiVehicleImagesRouteChildren: ApiVehicleImagesRouteChildren = {
 const ApiVehicleImagesRouteWithChildren =
   ApiVehicleImagesRoute._addFileChildren(ApiVehicleImagesRouteChildren)
 
+interface YSlugRouteChildren {
+  YSlugRoleRoute: typeof YSlugRoleRoute
+  YSlugIndexRoute: typeof YSlugIndexRoute
+}
+
+const YSlugRouteChildren: YSlugRouteChildren = {
+  YSlugRoleRoute: YSlugRoleRoute,
+  YSlugIndexRoute: YSlugIndexRoute,
+}
+
+const YSlugRouteWithChildren = YSlugRoute._addFileChildren(YSlugRouteChildren)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   BrokerRoute: BrokerRoute,
@@ -274,8 +423,13 @@ const rootRouteChildren: RootRouteChildren = {
   SalespersonRoute: SalespersonRoute,
   ApiVehicleImagesRoute: ApiVehicleImagesRouteWithChildren,
   CarsIdRoute: CarsIdRoute,
+  YSlugRoute: YSlugRouteWithChildren,
   YardSlugRoute: YardSlugRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
+  ApiWebhooksMpesaRoute: ApiWebhooksMpesaRoute,
+  ApiWebhooksPaystackRoute: ApiWebhooksPaystackRoute,
+  ApiBillingMpesaStkpushRoute: ApiBillingMpesaStkpushRoute,
+  ApiBillingPaystackInitializeRoute: ApiBillingPaystackInitializeRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

@@ -1,11 +1,15 @@
-export type VehicleStatus =
-  "purchased_japan" | "on_ocean" | "port_clearing" | "in_yard";
-
 export type PublicYard = {
   slug: string;
   name: string;
   location: string;
+  logo_url?: string | null;
   vehicle_count: number;
+  deposit_enabled?: boolean;
+  deposit_amount_kes?: number | null;
+  payment_method?: "paybill" | "till" | "pochi" | "phone" | null;
+  payment_number?: string | null;
+  payment_account?: string | null;
+  payment_account_name?: string | null;
 };
 
 export type PublicVehicle = {
@@ -22,9 +26,13 @@ export type PublicVehicle = {
   drive: string | null;
   price_ksh: number;
   booking_deposit_ksh: number;
-  status: VehicleStatus;
+  /** The yard-defined stage name, for example "On the Ocean". */
+  status: string;
+  /** True when the stage means the car is physically in the yard. */
+  is_available: boolean;
   eta_date: string | null;
   images: string[];
+  video_url: string | null;
   description: string | null;
   yard: {
     name: string;

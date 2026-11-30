@@ -1,5 +1,6 @@
 ﻿import { betterAuth } from "better-auth";
 import { Pool } from "pg";
+import { isLocalDatabase } from "@/lib/railway.server";
 
 function createAuth() {
   const databaseUrl = process.env["DATABASE_URL"];
@@ -15,7 +16,7 @@ function createAuth() {
 
   const pool = new Pool({
     connectionString: databaseUrl,
-    ssl: { rejectUnauthorized: false },
+    ssl: isLocalDatabase(databaseUrl) ? false : { rejectUnauthorized: false },
     max: 5,
   });
 

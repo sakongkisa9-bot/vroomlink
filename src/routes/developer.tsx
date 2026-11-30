@@ -17,7 +17,9 @@ import {
   deleteDealer,
   getDeveloperDashboard,
   setDealerAvailability,
+  setDealerSubscriptionActive,
   setRailwaySystemActive,
+  updatePartnershipRequestStatus,
 } from "@/lib/railway-admin.functions";
 import { formatKsh } from "@/lib/format";
 import { YardQrCodeButton } from "@/components/YardQrCodeButton";
@@ -36,6 +38,8 @@ function DeveloperAdmin() {
   const saveDealer = useServerFn(createDealerAccount);
   const removeDealer = useServerFn(deleteDealer);
   const updateDealerAvailability = useServerFn(setDealerAvailability);
+  const updateDealerSubscription = useServerFn(setDealerSubscriptionActive);
+  const updateApplication = useServerFn(updatePartnershipRequestStatus);
   const [active, setActive] = useState(initialActive);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -54,11 +58,17 @@ function DeveloperAdmin() {
     active: boolean;
   } | null>(null);
   const [updatingYards, setUpdatingYards] = useState(false);
+  const [updatingSubscriptionId, setUpdatingSubscriptionId] = useState<
+    string | null
+  >(null);
   const [yardToDelete, setYardToDelete] = useState<{
     id: string;
     name: string;
   } | null>(null);
   const [deletingYard, setDeletingYard] = useState(false);
+  const [updatingApplicationId, setUpdatingApplicationId] = useState<
+    string | null
+  >(null);
 
   const refreshDashboard = useCallback(
     async (quiet = false) => {
@@ -183,6 +193,28 @@ function DeveloperAdmin() {
     }
   }
 
+  async function toggleSubscription(dealerId: string, active: boolean) {
+    setUpdatingSubscriptionId(dealerId);
+    try {
+      await updateDealerSubscription({ data: { dealerId, active } });
+      toast.success(
+        active
+          ? "Subscription reactivated. Yard access is restored."
+          : "Subscription deactivated. Staff access is locked.",
+      );
+      await refreshDashboard(true);
+    } catch (error) {
+      console.error("Could not change yard subscription status", error);
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Could not update subscription status.",
+      );
+    } finally {
+      setUpdatingSubscriptionId(null);
+    }
+  }
+
   async function permanentlyDeleteYard() {
     if (!yardToDelete) return;
     setDeletingYard(true);
@@ -208,6 +240,31 @@ function DeveloperAdmin() {
     }
   }
 
+  async function reviewApplication(
+    requestId: string,
+    status: "approved" | "rejected",
+  ) {
+    setUpdatingApplicationId(requestId);
+    try {
+      await updateApplication({ data: { requestId, status } });
+      toast.success(
+        status === "approved"
+          ? "Application approved."
+          : "Application rejected.",
+      );
+      await refreshDashboard(true);
+    } catch (error) {
+      console.error("Could not update partnership application", error);
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Could not update the application status.",
+      );
+    } finally {
+      setUpdatingApplicationId(null);
+    }
+  }
+
   const monthlyCashflow =
     dashboard?.payments.reduce(
       (sum, payment) => sum + Number(payment.amount_ksh),
@@ -217,12 +274,19 @@ function DeveloperAdmin() {
     dashboard?.dealers.filter(
       (dealer) =>
         dealer.is_active &&
-        dealer.subscription_status === "ACTIVE" &&
+        ["trial", "active"].includes(dealer.subscription_status) &&
         new Date(dealer.subscription_expires_at).getTime() > Date.now(),
     ).length ?? 0;
+  const publicShowroomSlug = dashboard?.dealers.find(
+    (dealer) =>
+      dealer.is_active &&
+      ["trial", "active"].includes(dealer.subscription_status) &&
+      new Date(dealer.subscription_expires_at).getTime() > Date.now(),
+  )?.slug;
 
   return (
     <PortalShell
+      yardSlug={publicShowroomSlug}
       title="Developer Admin Panel"
       description="Platform health, dealer subscriptions, and global maintenance controls."
     >
@@ -497,7 +561,7 @@ function DeveloperAdmin() {
                 </div>
                 {dashboard.dealers.map((dealer) => {
                   const subscriptionActive =
-                    dealer.subscription_status === "ACTIVE" &&
+                    ["trial", "active"].includes(dealer.subscription_status) &&
                     new Date(dealer.subscription_expires_at).getTime() >
                       Date.now();
                   return (
@@ -529,13 +593,37 @@ function DeveloperAdmin() {
                             yardName={dealer.showroom_name}
                             slug={dealer.slug}
                           />
-                          <span
-                            className={`rounded-full px-2.5 py-1 text-xs font-semibold ${subscriptionActive ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"}`}
+                          <button
+                            type="button"
+                            disabled={
+                              updatingSubscriptionId === dealer.id ||
+                              (!subscriptionActive &&
+                                new Date(
+                                  dealer.subscription_expires_at,
+                                ).getTime() <= Date.now())
+                            }
+                            onClick={() =>
+                              void toggleSubscription(
+                                dealer.id,
+                                !subscriptionActive,
+                              )
+                            }
+                            title={
+                              !subscriptionActive &&
+                              new Date(
+                                dealer.subscription_expires_at,
+                              ).getTime() <= Date.now()
+                                ? "An expired subscription can be reactivated after payment."
+                                : subscriptionActive
+                                  ? "Deactivate subscription and lock workspace access"
+                                  : "Reactivate subscription"
+                            }
+                            className={`rounded-full px-2.5 py-1 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${subscriptionActive ? "bg-green-100 text-green-800 hover:bg-green-200" : "bg-red-100 text-red-800 hover:bg-red-200"}`}
                           >
                             {subscriptionActive
                               ? "Subscription active"
-                              : "Subscription expired"}
-                          </span>
+                              : "Subscription inactive"}
+                          </button>
                           <span
                             className={`rounded-full px-2.5 py-1 text-xs font-semibold ${dealer.is_active ? "bg-blue-100 text-blue-800" : "bg-gray-200 text-gray-800"}`}
                           >
@@ -648,6 +736,83 @@ function DeveloperAdmin() {
               </div>
             )}
           </section>
+
+          {dashboard && (
+            <section className="mt-8 rounded-2xl border bg-card p-5 shadow-sm">
+              <h2 className="text-xl font-semibold">
+                Yard & partner applications
+              </h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Review incoming requests and record an approval decision.
+              </p>
+              <div className="mt-5 divide-y">
+                {dashboard.partnershipRequests.map((request) => (
+                  <article
+                    key={request.id}
+                    className="flex flex-col gap-4 py-4 sm:flex-row sm:items-start sm:justify-between"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="font-semibold">{request.full_name}</h3>
+                        <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-semibold capitalize">
+                          {request.status}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-sm text-muted-foreground">
+                        {request.request_type.replaceAll("_", " ")} ·{" "}
+                        {request.email} · {request.phone}
+                      </p>
+                      <p className="mt-1 text-sm text-muted-foreground">
+                        {[
+                          request.yard_name,
+                          request.location,
+                          request.preferred_tier?.replaceAll("_", " "),
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </p>
+                      {request.notes && (
+                        <p className="mt-2 text-sm">{request.notes}</p>
+                      )}
+                      <p className="mt-2 text-xs text-muted-foreground">
+                        Submitted{" "}
+                        {new Date(request.created_at).toLocaleString("en-KE")}
+                      </p>
+                    </div>
+                    {request.status === "pending" && (
+                      <div className="flex shrink-0 gap-2">
+                        <button
+                          type="button"
+                          disabled={updatingApplicationId === request.id}
+                          onClick={() =>
+                            void reviewApplication(request.id, "approved")
+                          }
+                          className="h-9 rounded-lg bg-primary px-3 text-sm font-semibold text-primary-foreground disabled:opacity-50"
+                        >
+                          Approve
+                        </button>
+                        <button
+                          type="button"
+                          disabled={updatingApplicationId === request.id}
+                          onClick={() =>
+                            void reviewApplication(request.id, "rejected")
+                          }
+                          className="h-9 rounded-lg border px-3 text-sm font-semibold disabled:opacity-50"
+                        >
+                          Reject
+                        </button>
+                      </div>
+                    )}
+                  </article>
+                ))}
+                {dashboard.partnershipRequests.length === 0 && (
+                  <p className="py-5 text-sm text-muted-foreground">
+                    No partnership applications have been submitted.
+                  </p>
+                )}
+              </div>
+            </section>
+          )}
 
           {dashboard && (
             <section className="mt-8 rounded-2xl border bg-card p-5 shadow-sm">
