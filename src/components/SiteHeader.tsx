@@ -5,6 +5,7 @@ import { Search } from "lucide-react";
 import { toast } from "sonner";
 import { InstallAppButton } from "@/components/InstallAppButton";
 import { PortalAuthControl } from "@/components/PortalAuthControl";
+import { YardLogo } from "@/components/YardLogo";
 import { authClient } from "@/integrations/auth-client";
 import { resolveAuthenticatedPortalAccess } from "@/lib/railway-admin.functions";
 
@@ -27,10 +28,18 @@ export function SiteHeader({
   q,
   onSearch,
   preferredYardSlug,
+  whiteLabelYard,
 }: {
   q?: string | undefined;
   onSearch?: (q: string) => void;
   preferredYardSlug?: string | undefined;
+  whiteLabelYard?:
+    | {
+        slug: string;
+        name: string;
+        logoUrl: string | null;
+      }
+    | undefined;
 }) {
   const { data: session } = authClient.useSession();
   const { customDomainYard } = useRouteContext({ from: "__root__" });
@@ -48,7 +57,8 @@ export function SiteHeader({
     resolveAccess()
       .then((access) => {
         if (!active) return;
-        const targetYardSlug = customDomainYard?.slug ?? preferredYardSlug;
+        const targetYardSlug =
+          customDomainYard?.slug ?? whiteLabelYard?.slug ?? preferredYardSlug;
         const preferredYard = targetYardSlug
           ? access.yards.find((item) => item.slug === targetYardSlug)
           : undefined;
@@ -94,8 +104,15 @@ export function SiteHeader({
     return () => {
       active = false;
     };
-  }, [customDomainYard?.slug, preferredYardSlug, resolveAccess, session]);
+  }, [
+    customDomainYard?.slug,
+    preferredYardSlug,
+    resolveAccess,
+    session,
+    whiteLabelYard?.slug,
+  ]);
 
+  const whiteLabel = Boolean(customDomainYard || whiteLabelYard);
   return (
     <header className="sticky top-0 z-40 border-b bg-background/90 backdrop-blur">
       <div className="mx-auto flex min-h-16 max-w-7xl flex-wrap items-center gap-2 px-4 py-2 sm:h-16 sm:flex-nowrap sm:gap-4 sm:py-0">
@@ -105,14 +122,23 @@ export function SiteHeader({
             search={{}}
             className="flex items-center gap-2 font-display text-xl font-bold tracking-tight text-foreground"
           >
-            {customDomainYard.logoUrl && (
-              <img
-                src={customDomainYard.logoUrl}
-                alt=""
-                className="h-9 w-9 rounded-full object-cover"
-              />
-            )}
+            <YardLogo
+              logoUrl={customDomainYard.logoUrl}
+              name={customDomainYard.name}
+            />
             <span>{customDomainYard.name}</span>
+          </Link>
+        ) : whiteLabelYard ? (
+          <Link
+            to="/y/$slug"
+            params={{ slug: whiteLabelYard.slug }}
+            className="flex items-center gap-2 font-display text-xl font-bold tracking-tight text-foreground"
+          >
+            <YardLogo
+              logoUrl={whiteLabelYard.logoUrl}
+              name={whiteLabelYard.name}
+            />
+            <span>{whiteLabelYard.name}</span>
           </Link>
         ) : (
           <Link
@@ -135,7 +161,7 @@ export function SiteHeader({
           </label>
         )}
         <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-4">
-          {!customDomainYard && <InstallAppButton />}
+          {!whiteLabel && <InstallAppButton />}
           {workspace?.kind === "developer" && (
             <Link
               to="/developer"
@@ -161,7 +187,7 @@ export function SiteHeader({
                 My Workspace
               </Link>
             ))}
-          <PortalAuthControl whiteLabel={Boolean(customDomainYard)} />
+          <PortalAuthControl whiteLabel={whiteLabel} />
         </div>
       </div>
     </header>

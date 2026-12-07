@@ -190,9 +190,7 @@ const publicVehicleSelect = `
     and coalesce(d.current_period_end, d.subscription_expires_at) > now()
 `;
 
-export async function getRailwayCustomDomainYard(
-  host: string,
-): Promise<{
+export async function getRailwayCustomDomainYard(host: string): Promise<{
   slug: string;
   name: string;
   logoUrl: string | null;
@@ -258,7 +256,7 @@ export async function getRailwayPublicYardMarketplace(slug: string): Promise<{
   return withRailwayTransaction({}, async (transaction) => {
     const [yard] = await transaction<PublicYard[]>`
       select d.slug, d.showroom_name as name, d.location, d.logo_url,
-        d.brand_color,
+        d.brand_color, d.plan_tier,
         count(c.id)::integer as vehicle_count, d.deposit_enabled,
         d.whatsapp_phone,
         case when d.deposit_enabled then d.deposit_amount_kes::text end

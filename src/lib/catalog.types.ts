@@ -1,9 +1,12 @@
+import type { PlanTier } from "./billing-plans";
+
 export type PublicYard = {
   slug: string;
   name: string;
   location: string;
   logo_url?: string | null;
   brand_color?: string;
+  plan_tier?: PlanTier;
   vehicle_count: number;
   deposit_enabled?: boolean;
   deposit_amount_kes?: number | null;

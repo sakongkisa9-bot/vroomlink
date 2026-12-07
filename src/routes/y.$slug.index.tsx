@@ -7,6 +7,7 @@ import { ArrowLeft, Copy, MessageCircle, Search } from "lucide-react";
 import { toast } from "sonner";
 import { authClient } from "@/integrations/auth-client";
 import { SiteHeader } from "@/components/SiteHeader";
+import { YardLogo } from "@/components/YardLogo";
 import {
   getPublicYardMarketplace,
   createBookingDeposit,
@@ -232,7 +233,18 @@ function PublicYardShowroom() {
         { "--brand-primary": yard.brand_color ?? "#14b8a6" } as CSSProperties
       }
     >
-      <SiteHeader preferredYardSlug={slug} />
+      <SiteHeader
+        preferredYardSlug={slug}
+        whiteLabelYard={
+          yard.plan_tier === "enterprise"
+            ? {
+                slug,
+                name: yard.name,
+                logoUrl: yard.logo_url ?? null,
+              }
+            : undefined
+        }
+      />
       {staffContext?.role && staffContext.canReturnToDashboard && (
         <div className="border-b border-teal-300/10 bg-[#10201d] px-4 py-2 text-center text-xs text-teal-100">
           Viewing Public Showroom as {portalRoleLabel(staffContext.role)} ·{" "}
@@ -249,17 +261,11 @@ function PublicYardShowroom() {
       <header className="border-b border-white/10 bg-[#091113]/95">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-5 sm:px-8">
           <div className="flex items-center gap-3">
-            {yard.logo_url ? (
-              <img
-                src={yard.logo_url}
-                alt=""
-                className="h-12 w-12 rounded-full border border-teal-300/30 object-cover"
-              />
-            ) : (
-              <span className="flex h-12 w-12 items-center justify-center rounded-full border border-teal-300/30 bg-teal-300/10 text-lg font-bold text-teal-200">
-                {yard.name.slice(0, 1).toUpperCase()}
-              </span>
-            )}
+            <YardLogo
+              logoUrl={yard.logo_url}
+              name={yard.name}
+              className="h-12 w-12 text-lg"
+            />
             <div>
               <p className="text-xs font-semibold uppercase tracking-[0.18em] text-teal-300">
                 Public Showroom
