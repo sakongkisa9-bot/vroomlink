@@ -109,6 +109,8 @@ type PublicVehicleRow = {
   yard_location: string;
   yard_slug: string;
   whatsapp_phone: string;
+  deposit_enabled: boolean;
+  payment_number: string | null;
 };
 
 function safeKsh(value: string | number, field: string): number {
@@ -145,6 +147,8 @@ function mapPublicVehicle(row: PublicVehicleRow): PublicVehicle {
       location: row.yard_location,
       slug: row.yard_slug,
       whatsapp_phone: row.whatsapp_phone,
+      deposit_enabled: row.deposit_enabled,
+      payment_number: row.payment_number,
     },
   };
 }
@@ -174,7 +178,9 @@ const publicVehicleSelect = `
     d.showroom_name as yard_name,
     d.location as yard_location,
     d.slug as yard_slug,
-    d.whatsapp_phone
+    d.whatsapp_phone,
+    d.deposit_enabled,
+    case when d.deposit_enabled then d.payment_number end as payment_number
   from cars c
   join dealers d on d.id = c.dealer_id
   join yard_stages s on s.id = c.stage_id and s.yard_id = c.dealer_id
@@ -186,18 +192,39 @@ const publicVehicleSelect = `
 
 export async function getRailwayCustomDomainYard(
   host: string,
-): Promise<{ slug: string } | null> {
-  const normalized = host.toLowerCase().split(":")[0] ?? "";
+): Promise<{
+  slug: string;
+  name: string;
+  logoUrl: string | null;
+  brandColor: string;
+} | null> {
+  const normalized = host.toLowerCase();
   return withRailwayTransaction({}, async (transaction) => {
-    const [yard] = await transaction<{ slug: string }[]>`
-      select slug from dealers
-      where lower(custom_domain) = ${normalized}
+    const [yard] = await transaction<
+      {
+        slug: string;
+        name: string;
+        logo_url: string | null;
+        brand_color: string;
+      }[]
+    >`
+      select slug, showroom_name as name, logo_url, brand_color from dealers
+      where regexp_replace(lower(custom_domain), '^www\\.', '') = ${normalized}
         and custom_domain_verified
         and plan_tier = 'enterprise'
         and is_active
+        and subscription_status in ('trial', 'active')
+        and coalesce(current_period_end, subscription_expires_at) > now()
       limit 1
     `;
-    return yard ?? null;
+    return yard
+      ? {
+          slug: yard.slug,
+          name: yard.name,
+          logoUrl: yard.logo_url,
+          brandColor: yard.brand_color,
+        }
+      : null;
   });
 }
 
@@ -205,6 +232,7 @@ export async function listRailwayPublicYards(): Promise<PublicYard[]> {
   return withRailwayTransaction({}, async (transaction) => {
     const yards = await transaction<PublicYard[]>`
       select d.slug, d.showroom_name as name, d.location, d.logo_url,
+        d.brand_color,
         count(c.id)::integer as vehicle_count
       from dealers d
       left join cars c
@@ -230,7 +258,9 @@ export async function getRailwayPublicYardMarketplace(slug: string): Promise<{
   return withRailwayTransaction({}, async (transaction) => {
     const [yard] = await transaction<PublicYard[]>`
       select d.slug, d.showroom_name as name, d.location, d.logo_url,
+        d.brand_color,
         count(c.id)::integer as vehicle_count, d.deposit_enabled,
+        d.whatsapp_phone,
         case when d.deposit_enabled then d.deposit_amount_kes::text end
           as deposit_amount_kes,
         case when d.deposit_enabled then d.payment_method end as payment_method,
@@ -267,6 +297,60 @@ export async function getRailwayPublicYardMarketplace(slug: string): Promise<{
   });
 }
 
+export async function getRailwayPublicBrokerPhone(
+  yardSlug: string,
+  brokerId: string,
+): Promise<string | null> {
+  return withRailwayTransaction({}, async (transaction) => {
+    const [worker] = await transaction<{ phone: string }[]>`
+      select w.phone
+      from workers w
+      join dealers d on d.id = w.dealer_id
+      where d.slug = ${yardSlug}
+        and w.id = ${brokerId}
+        and w.workspace_role = 'BROKER'
+        and w.is_active
+        and d.is_active
+        and d.subscription_status in ('trial', 'active')
+        and coalesce(d.current_period_end, d.subscription_expires_at) > now()
+      limit 1
+    `;
+    return worker?.phone ?? null;
+  });
+}
+
+export async function recordRailwayBrokerReferralActivity(input: {
+  yardSlug: string;
+  brokerId: string;
+  vehicleId?: string;
+  activityType: "visit" | "viewing" | "deposit" | "whatsapp";
+}): Promise<{ recorded: boolean }> {
+  return withRailwayTransaction({}, async (transaction) => {
+    const [activity] = await transaction<{ id: string }[]>`
+      insert into broker_referral_activity (
+        yard_id, broker_worker_id, car_id, activity_type
+      )
+      select d.id, w.id, ${input.vehicleId ?? null}::uuid, ${input.activityType}
+      from dealers d
+      join workers w on w.dealer_id = d.id
+      left join cars c on c.id = ${input.vehicleId ?? null}::uuid
+        and c.dealer_id = d.id
+        and c.is_published
+        and c.deleted_at is null
+      where d.slug = ${input.yardSlug}
+        and w.id = ${input.brokerId}
+        and w.workspace_role = 'BROKER'
+        and w.is_active
+        and d.is_active
+        and d.subscription_status in ('trial', 'active')
+        and coalesce(d.current_period_end, d.subscription_expires_at) > now()
+        and (${input.vehicleId ?? null}::uuid is null or c.id is not null)
+      returning id
+    `;
+    return { recorded: Boolean(activity) };
+  });
+}
+
 export async function createRailwayCustomerDepositReservation(input: {
   vehicleId: string;
   customerName: string;
@@ -293,7 +377,9 @@ export async function createRailwayCustomerDepositReservation(input: {
       where c.id = ${input.vehicleId}
         and c.is_published and c.deleted_at is null
         and s.is_available
-        and d.deposit_enabled and d.is_active
+        and d.deposit_enabled
+        and nullif(btrim(d.payment_number), '') is not null
+        and d.is_active
         and d.subscription_status in ('trial', 'active')
         and coalesce(d.current_period_end, d.subscription_expires_at) > now()
         and not car_is_sold(c.id)
@@ -309,6 +395,22 @@ export async function createRailwayCustomerDepositReservation(input: {
       throw new Error(
         "This vehicle is unavailable for deposit reservations right now.",
       );
+    if (input.referralWorkerId) {
+      await transaction`
+        insert into broker_referral_activity (
+          yard_id, broker_worker_id, car_id, activity_type,
+          customer_name, customer_phone
+        )
+        select c.dealer_id, w.id, c.id, 'deposit',
+          ${input.customerName}, ${input.customerPhone}
+        from cars c
+        join workers w on w.id = ${input.referralWorkerId}::uuid
+          and w.dealer_id = c.dealer_id
+          and w.workspace_role = 'BROKER'
+          and w.is_active
+        where c.id = ${input.vehicleId}
+      `;
+    }
     return { reservationId: reservation.id };
   });
 }
@@ -342,14 +444,17 @@ export async function createRailwayBookingDeposit(input: {
   return withRailwayTransaction({}, async (transaction) => {
     await transaction`select set_config('app.booking_deposit_return', 'true', true)`;
     const rows = await transaction<
-      { id: string; amount_ksh: string | number }[]
+      { id: string; amount_ksh: string | number; dealer_id: string }[]
     >`
       insert into booking_deposits (
         vehicle_id, dealer_id, customer_name, customer_phone, referral_broker_id,
         amount_ksh, preferred_date, note
       )
       select c.id, c.dealer_id, ${input.customerName}, ${input.customerPhone},
-        ${input.referralBrokerId}, c.booking_deposit_ksh,
+        case when public.is_active_yard_referral_worker(
+          ${input.referralBrokerId}::uuid, c.dealer_id
+        ) then ${input.referralBrokerId}::uuid else null end,
+        c.booking_deposit_ksh,
         ${input.preferredDate}::date, ${input.note}
       from cars c
       join dealers d on d.id = c.dealer_id
@@ -358,7 +463,7 @@ export async function createRailwayBookingDeposit(input: {
         and d.is_active
         and d.subscription_status in ('trial', 'active')
         and coalesce(d.current_period_end, d.subscription_expires_at) > now()
-      returning id, amount_ksh
+      returning id, amount_ksh, dealer_id
     `;
     const deposit = rows[0];
     if (!deposit) throw new Error("Vehicle not found or no longer available.");
@@ -370,6 +475,20 @@ export async function createRailwayBookingDeposit(input: {
           ${input.customerName}, ${input.customerPhone},
           ${input.preferredDate}::date, ${input.note}
         )
+      `;
+      await transaction`
+        insert into broker_referral_activity (
+          yard_id, broker_worker_id, car_id, activity_type,
+          customer_name, customer_phone
+        )
+        select c.dealer_id, w.id, c.id, 'viewing',
+          ${input.customerName}, ${input.customerPhone}
+        from cars c
+        join workers w on w.id = ${input.referralBrokerId}::uuid
+          and w.dealer_id = c.dealer_id
+          and w.workspace_role = 'BROKER'
+          and w.is_active
+        where c.id = ${input.vehicleId}
       `;
     }
     return {

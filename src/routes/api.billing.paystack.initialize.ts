@@ -5,6 +5,7 @@ import { z } from "zod";
 
 const inputSchema = z.object({
   planTier: z.enum(["growth", "pro", "enterprise"]),
+  billingEmail: z.string().trim().optional(),
 });
 
 async function handlePaystackInitialize({ request }: { request: Request }) {
@@ -30,7 +31,13 @@ async function handlePaystackInitialize({ request }: { request: Request }) {
   try {
     const data = inputSchema.parse(await request.json());
     const result = await startBillingCheckoutForUser(
-      { ...data, provider: "paystack" },
+      {
+        planTier: data.planTier,
+        provider: "paystack",
+        ...(data.billingEmail !== undefined
+          ? { billingEmail: data.billingEmail }
+          : {}),
+      },
       { userId: session.user.id, workerEmail: session.user.email },
     );
     return Response.json(result);

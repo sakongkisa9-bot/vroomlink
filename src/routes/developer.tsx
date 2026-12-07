@@ -69,6 +69,9 @@ function DeveloperAdmin() {
   const [updatingApplicationId, setUpdatingApplicationId] = useState<
     string | null
   >(null);
+  const [applicationReplies, setApplicationReplies] = useState<
+    Record<string, string>
+  >({});
 
   const refreshDashboard = useCallback(
     async (quiet = false) => {
@@ -242,16 +245,14 @@ function DeveloperAdmin() {
 
   async function reviewApplication(
     requestId: string,
-    status: "approved" | "rejected",
+    status: "pending" | "approved" | "rejected",
+    response: string,
+    successMessage: string,
   ) {
     setUpdatingApplicationId(requestId);
     try {
-      await updateApplication({ data: { requestId, status } });
-      toast.success(
-        status === "approved"
-          ? "Application approved."
-          : "Application rejected.",
-      );
+      await updateApplication({ data: { requestId, status, response } });
+      toast.success(successMessage);
       await refreshDashboard(true);
     } catch (error) {
       console.error("Could not update partnership application", error);
@@ -743,7 +744,8 @@ function DeveloperAdmin() {
                 Yard & partner applications
               </h2>
               <p className="mt-1 text-sm text-muted-foreground">
-                Review incoming requests and record an approval decision.
+                Review incoming requests, reply to applicants, and record an
+                approval decision.
               </p>
               <div className="mt-5 divide-y">
                 {dashboard.partnershipRequests.map((request) => (
@@ -774,35 +776,88 @@ function DeveloperAdmin() {
                       {request.notes && (
                         <p className="mt-2 text-sm">{request.notes}</p>
                       )}
+                      <label className="mt-3 block max-w-xl text-xs font-medium text-muted-foreground">
+                        Reply to applicant
+                        <textarea
+                          value={
+                            applicationReplies[request.id] ??
+                            request.developer_response ??
+                            ""
+                          }
+                          onChange={(event) =>
+                            setApplicationReplies((replies) => ({
+                              ...replies,
+                              [request.id]: event.target.value,
+                            }))
+                          }
+                          maxLength={1000}
+                          rows={2}
+                          className="mt-1 w-full resize-y rounded-lg border bg-background px-3 py-2 text-sm font-normal text-foreground"
+                          placeholder="Write an update or explain the decision..."
+                        />
+                      </label>
                       <p className="mt-2 text-xs text-muted-foreground">
                         Submitted{" "}
                         {new Date(request.created_at).toLocaleString("en-KE")}
                       </p>
                     </div>
-                    {request.status === "pending" && (
-                      <div className="flex shrink-0 gap-2">
-                        <button
-                          type="button"
-                          disabled={updatingApplicationId === request.id}
-                          onClick={() =>
-                            void reviewApplication(request.id, "approved")
-                          }
-                          className="h-9 rounded-lg bg-primary px-3 text-sm font-semibold text-primary-foreground disabled:opacity-50"
-                        >
-                          Approve
-                        </button>
-                        <button
-                          type="button"
-                          disabled={updatingApplicationId === request.id}
-                          onClick={() =>
-                            void reviewApplication(request.id, "rejected")
-                          }
-                          className="h-9 rounded-lg border px-3 text-sm font-semibold disabled:opacity-50"
-                        >
-                          Reject
-                        </button>
-                      </div>
-                    )}
+                    <div className="flex shrink-0 flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={updatingApplicationId === request.id}
+                        onClick={() =>
+                          void reviewApplication(
+                            request.id,
+                            request.status,
+                            applicationReplies[request.id] ??
+                              request.developer_response ??
+                              "",
+                            "Reply saved.",
+                          )
+                        }
+                        className="h-9 rounded-lg border px-3 text-sm font-semibold disabled:opacity-50"
+                      >
+                        Save reply
+                      </button>
+                      {request.status === "pending" && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={updatingApplicationId === request.id}
+                            onClick={() =>
+                              void reviewApplication(
+                                request.id,
+                                "approved",
+                                applicationReplies[request.id] ??
+                                  request.developer_response ??
+                                  "",
+                                "Application approved.",
+                              )
+                            }
+                            className="h-9 rounded-lg bg-primary px-3 text-sm font-semibold text-primary-foreground disabled:opacity-50"
+                          >
+                            Approve
+                          </button>
+                          <button
+                            type="button"
+                            disabled={updatingApplicationId === request.id}
+                            onClick={() =>
+                              void reviewApplication(
+                                request.id,
+                                "rejected",
+                                applicationReplies[request.id] ??
+                                  request.developer_response ??
+                                  "",
+                                "Application rejected.",
+                              )
+                            }
+                            className="h-9 rounded-lg border px-3 text-sm font-semibold disabled:opacity-50"
+                          >
+                            Reject
+                          </button>
+                        </>
+                      )}
+                    </div>
                   </article>
                 ))}
                 {dashboard.partnershipRequests.length === 0 && (

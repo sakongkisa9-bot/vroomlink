@@ -344,6 +344,21 @@ export function VehicleFormFields({
             className={inputClass}
           />
         </Field>
+        <Field
+          label="Logbook Copy (PDF / JPG / PNG)"
+          hint={
+            vehicle?.logbook_file_url
+              ? "A copy is on file. Choose a new file to replace it."
+              : "Private to this yard; maximum 10 MB."
+          }
+        >
+          <input
+            name="logbookFile"
+            type="file"
+            accept="application/pdf,image/jpeg,image/png"
+            className={inputClass}
+          />
+        </Field>
         <Field label="Import entry number">
           <input
             name="importEntryNumber"

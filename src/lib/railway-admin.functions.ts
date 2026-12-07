@@ -13,6 +13,7 @@ import type { DealPaymentMethod, DealStatus, LeadStatus } from "./deals";
 import { getRailwayClient, withRailwayTransaction } from "./railway.server";
 import { billingPlan, DEFAULT_PLAN_TIER, type PlanTier } from "./billing-plans";
 import { setResponseStatus } from "@tanstack/react-start/server";
+import { logbookFileIdFromUrl } from "./logbook";
 
 const uuid = z.string().uuid();
 const money = z.number().int().safe().nonnegative();
@@ -64,6 +65,11 @@ const createCarSchema = z.object({
   sourceSeller: z.string().trim().max(160).nullable().optional(),
   titleStatus: z.string().trim().max(80).nullable().optional(),
   logbookNumber: z.string().trim().max(100).nullable().optional(),
+  logbookFileUrl: z
+    .string()
+    .regex(/^\/api\/logbooks\/[0-9a-f-]{36}$/i)
+    .nullable()
+    .optional(),
   importEntryNumber: z.string().trim().max(100).nullable().optional(),
   conditionGrade: z.string().trim().max(40).nullable().optional(),
   accidentHistory: z.string().trim().max(1000).nullable().optional(),
@@ -77,6 +83,7 @@ const createCarSchema = z.object({
   brokerCommissionRatePercent: z.number().min(0).max(100),
 });
 const updateCarSchema = z.object({
+  dealerId: uuid.optional(),
   carId: uuid,
   brand: z.string().trim().min(1).max(80).transform(normalizeBrand),
   model: z.string().trim().min(1).max(120),
@@ -112,6 +119,10 @@ const updateCarSchema = z.object({
   sourceSeller: z.string().trim().max(160).nullable(),
   titleStatus: z.string().trim().max(80).nullable(),
   logbookNumber: z.string().trim().max(100).nullable(),
+  logbookFileUrl: z
+    .string()
+    .regex(/^\/api\/logbooks\/[0-9a-f-]{36}$/i)
+    .nullable(),
   importEntryNumber: z.string().trim().max(100).nullable(),
   conditionGrade: z.string().trim().max(40).nullable(),
   accidentHistory: z.string().trim().max(1000).nullable(),
@@ -140,7 +151,37 @@ const customDomainSchema = z.object({
       /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/,
       "Enter a valid domain name.",
     )
-    .nullable(),
+    .nullable()
+    .transform((value) => value?.replace(/^www\./, "") ?? null),
+});
+const yardBrandingSchema = z.object({
+  logoUrl: z
+    .string()
+    .trim()
+    .max(2048)
+    .nullable()
+    .superRefine((value, context) => {
+      if (!value) return;
+      if (
+        /^\/api\/vehicle-images\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+          value,
+        )
+      )
+        return;
+      try {
+        const url = new URL(value);
+        if (url.protocol === "https:" || url.protocol === "http:") return;
+      } catch {
+        // Report invalid URLs through the schema issue below.
+      }
+      context.addIssue({
+        code: "custom",
+        message: "Enter an HTTP(S) URL or upload a logo image.",
+      });
+    }),
+  brandColor: z
+    .string()
+    .regex(/^#[0-9a-fA-F]{6}$/, "Choose a valid six-digit hex color."),
 });
 const customerDepositSettingsSchema = z
   .object({
@@ -150,6 +191,11 @@ const customerDepositSettingsSchema = z
     paymentNumber: z.string().trim().max(40),
     paymentAccount: z.string().trim().max(100).nullable(),
     paymentAccountName: z.string().trim().max(120),
+    whatsappPhone: z
+      .string()
+      .trim()
+      .max(24)
+      .regex(/^[+()\d\s-]*$/, "Enter a valid phone number."),
   })
   .superRefine((settings, context) => {
     if (!settings.depositEnabled) return;
@@ -265,9 +311,18 @@ const partnershipRequestSchema = z.discriminatedUnion("requestType", [
     notes: z.string().trim().max(1000).nullable().default(null),
   }),
 ]);
+const yardRegistrationSchema = z.object({
+  fullName: z.string().trim().min(2).max(160),
+  phone: phoneField,
+  yardName: z.string().trim().min(2).max(120),
+  location: z.string().trim().min(2).max(160),
+  preferredTier: z.enum(["standard_qr", "custom_domain"]),
+  notes: z.string().trim().max(1000).nullable().default(null),
+});
 const partnershipRequestStatusSchema = z.object({
   requestId: uuid,
-  status: z.enum(["approved", "rejected"]),
+  status: z.enum(["pending", "approved", "rejected"]),
+  response: z.string().trim().max(1000),
 });
 const submitDealSchema = z.object({
   carId: uuid,
@@ -297,6 +352,7 @@ const reviewDealSchema = z.object({
   dealId: uuid,
   action: z.enum(["verify_deposit", "approve", "reject"]),
   reason: z.string().trim().max(300).nullable().default(null),
+  agreedPrice: money.positive().optional(),
 });
 const markCommissionPaidSchema = z.object({ saleId: uuid });
 const setCommissionRateSchema = z.object({
@@ -590,6 +646,18 @@ export const createCarWithImportCosts = createServerFn({ method: "POST" })
           "Vehicle video links are available on Pro Yard and Enterprise.",
         );
       const stage = await requireYardStage(transaction, dealerId, data.stageId);
+      const logbookFileId = data.logbookFileUrl
+        ? logbookFileIdFromUrl(data.logbookFileUrl)
+        : null;
+      if (data.logbookFileUrl && !logbookFileId)
+        throw new Error("Choose a valid logbook file.");
+      if (logbookFileId) {
+        const [file] = await transaction<{ id: string }[]>`
+          select id from private_logbook_files
+          where id = ${logbookFileId} and yard_id = ${dealerId}
+        `;
+        if (!file) throw new Error("Logbook file not found in this yard.");
+      }
       if (vehicleLimit !== null && stage.name.toLowerCase() !== "sold") {
         const [inventory] = await transaction<{ count: number }[]>`
           select count(*)::integer as count from cars c
@@ -609,7 +677,8 @@ export const createCarWithImportCosts = createServerFn({ method: "POST" })
           dealer_id, brand, model, chassis_number, selling_price, stage_id, is_published,
           year, mileage_km, engine_cc, transmission, fuel, color, body_type, drive,
           booking_deposit_ksh, eta_date, images, video_url, description, bay_location, source_country,
-          source_seller, title_status, logbook_number, import_entry_number,
+          source_seller, title_status, logbook_number, logbook_file_url,
+          logbook_uploaded_at, import_entry_number,
           condition_grade, accident_history, service_history, inspection_notes
         ) values (
           ${dealerId}, ${data.brand}, ${data.model}, ${data.chassisNumber ?? null},
@@ -620,7 +689,9 @@ export const createCarWithImportCosts = createServerFn({ method: "POST" })
           ${data.videoUrl ?? null},
           ${data.description ?? null}, ${data.bayLocation ?? null}, ${data.sourceCountry ?? null},
           ${data.sourceSeller ?? null}, ${data.titleStatus ?? null},
-          ${data.logbookNumber ?? null}, ${data.importEntryNumber ?? null},
+          ${data.logbookNumber ?? null}, ${data.logbookFileUrl ?? null},
+          case when ${data.logbookFileUrl ?? null}::text is null then null else now() end,
+          ${data.importEntryNumber ?? null},
           ${data.conditionGrade ?? null}, ${data.accidentHistory ?? null},
           ${data.serviceHistory ?? null}, ${data.inspectionNotes ?? null}
         )
@@ -676,7 +747,7 @@ export const updateDealerCar = createServerFn({ method: "POST" })
       const dealerId = await resolveCurrentDealerId(
         transaction,
         actor.userId,
-        undefined,
+        data.dealerId,
         ["OWNER", "YARD_MANAGER", "SALESPERSON"],
       );
       await assertDealerWorker(transaction, dealerId, actor.userId, [
@@ -706,6 +777,18 @@ export const updateDealerCar = createServerFn({ method: "POST" })
       }
 
       const stage = await requireYardStage(transaction, dealerId, data.stageId);
+      const logbookFileId = data.logbookFileUrl
+        ? logbookFileIdFromUrl(data.logbookFileUrl)
+        : null;
+      if (data.logbookFileUrl && !logbookFileId)
+        throw new Error("Choose a valid logbook file.");
+      if (logbookFileId) {
+        const [file] = await transaction<{ id: string }[]>`
+          select id from private_logbook_files
+          where id = ${logbookFileId} and yard_id = ${dealerId}
+        `;
+        if (!file) throw new Error("Logbook file not found in this yard.");
+      }
 
       const [car] = await transaction<{ id: string }[]>`
         update cars
@@ -733,6 +816,12 @@ export const updateDealerCar = createServerFn({ method: "POST" })
           source_seller = ${data.sourceSeller},
           title_status = ${data.titleStatus},
           logbook_number = ${data.logbookNumber},
+          logbook_file_url = ${data.logbookFileUrl},
+          logbook_uploaded_at = case
+            when ${data.logbookFileUrl} is distinct from logbook_file_url
+              then case when ${data.logbookFileUrl} is null then null else now() end
+            else logbook_uploaded_at
+          end,
           import_entry_number = ${data.importEntryNumber},
           condition_grade = ${data.conditionGrade},
           accident_history = ${data.accidentHistory},
@@ -823,6 +912,7 @@ export const updateCustomerDepositSettings = createServerFn({ method: "POST" })
           payment_number = ${data.paymentNumber},
           payment_account = ${data.paymentAccount},
           payment_account_name = ${data.paymentAccountName},
+          whatsapp_phone = ${data.whatsappPhone},
           updated_at = now()
         where id = ${yardId}
       `;
@@ -861,6 +951,37 @@ export const updateYardCustomDomain = createServerFn({ method: "POST" })
         where id = ${yardId}
       `;
       return { yardId, customDomain: data.customDomain };
+    });
+  });
+
+export const updateYardBranding = createServerFn({ method: "POST" })
+  .middleware([requireRailwayAuth, requireRailwaySystemActiveMiddleware])
+  .inputValidator((input: z.input<typeof yardBrandingSchema>) =>
+    yardBrandingSchema.parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const actor = principal(context);
+    return withRailwayTransaction(actor, async (transaction) => {
+      const yardId = await ownerYardId(transaction, actor.userId);
+      const [dealer] = await transaction<
+        { plan_tier: PlanTier; scheduled_plan_tier: PlanTier | null }[]
+      >`
+        select plan_tier, scheduled_plan_tier from dealers
+        where id = ${yardId} for update
+      `;
+      if (!dealer) throw new Error("Yard not found.");
+      const tier = dealer.scheduled_plan_tier ?? dealer.plan_tier;
+      if (tier !== "enterprise")
+        rejectPlanLimit("White-label branding is available on Enterprise.");
+
+      await transaction`
+        update dealers
+        set logo_url = ${data.logoUrl},
+          brand_color = ${data.brandColor},
+          updated_at = now()
+        where id = ${yardId}
+      `;
+      return { yardId, logoUrl: data.logoUrl, brandColor: data.brandColor };
     });
   });
 
@@ -1176,9 +1297,24 @@ export const getBrokerDashboard = createServerFn({ method: "GET" })
       >`
           select l.id, l.car_id, l.customer_name, l.customer_phone, l.status,
             l.created_at::text, c.brand, c.model, c.year
-          from broker_leads l
+          from (
+            select id, car_id, customer_name, customer_phone, status, created_at
+            from broker_leads
+            where salesperson_worker_id = ${worker.id}
+            union all
+            select d.id, d.car_id, d.client_name, d.client_phone,
+              case d.status
+                when 'PENDING' then 'NEW'
+                when 'DEPOSIT_VERIFIED' then 'CONTACTED'
+                when 'COMPLETED' then 'SOLD'
+                else 'LOST'
+              end,
+              d.created_at
+            from vehicle_deals d
+            where d.broker_worker_id = ${worker.id}
+              and d.source = 'broker'
+          ) l
           join cars c on c.id = l.car_id
-          where l.salesperson_worker_id = ${worker.id}
           order by l.created_at desc
           limit 100
         `;
@@ -1207,13 +1343,41 @@ export const getBrokerDashboard = createServerFn({ method: "GET" })
         `;
 
       const [activeLeadCount] = await transaction<{ count: string }[]>`
-          select count(*)::text as count
-          from broker_leads
-          where salesperson_worker_id = ${worker.id}
-            and status in ('NEW', 'CONTACTED')
+          select (
+            (select count(*) from broker_leads
+              where salesperson_worker_id = ${worker.id}
+                and status in ('NEW', 'CONTACTED'))
+            +
+            (select count(*) from vehicle_deals
+              where broker_worker_id = ${worker.id}
+                and source = 'broker'
+                and status in ('PENDING', 'DEPOSIT_VERIFIED'))
+          )::text as count
         `;
       if (!activeLeadCount)
         throw new Error("Could not calculate active broker leads.");
+
+      const referralActivity = await transaction<
+        {
+          id: string;
+          activity_type: "visit" | "viewing" | "deposit" | "whatsapp";
+          customer_name: string | null;
+          customer_phone: string | null;
+          created_at: string;
+          brand: string | null;
+          model: string | null;
+          year: number | null;
+        }[]
+      >`
+        select a.id, a.activity_type, a.customer_name, a.customer_phone,
+          a.created_at::text, c.brand, c.model, c.year
+        from broker_referral_activity a
+        left join cars c on c.id = a.car_id and c.dealer_id = a.yard_id
+        where a.broker_worker_id = ${worker.id}
+          and a.yard_id = ${dealerId}
+        order by a.created_at desc
+        limit 50
+      `;
 
       const [earned] = await transaction<{ commission_earned: string }[]>`
           select coalesce(sum(commission_amount), 0)::text as commission_earned
@@ -1228,13 +1392,14 @@ export const getBrokerDashboard = createServerFn({ method: "GET" })
         yardSlug: yard.slug,
         yardName: yard.name,
         planTier: effectiveTier,
-        allowAutoVideoReel: billingPlan(effectiveTier).allowAutoVideoReel,
         yards,
         cars,
         leads,
+        referralActivity,
         commissions,
         commissionEarnedKsh: earned.commission_earned,
         activeLeadCount: Number(activeLeadCount.count),
+        referralActivityCount: referralActivity.length,
       };
     });
   });
@@ -1259,15 +1424,15 @@ export const submitBrokerLead = createServerFn({ method: "POST" })
         actor.userId,
         ["BROKER"],
       );
-      const [dealerPlan] = await transaction<{ plan_tier: PlanTier }[]>`
-        select plan_tier from dealers where id = ${dealerId}
-      `;
-      const [lead] = await transaction<{ id: string }[]>`
-          insert into broker_leads (
-            yard_id, car_id, salesperson_worker_id, customer_name, customer_phone
+      let deal: { id: string } | undefined;
+      try {
+        [deal] = await transaction<{ id: string }[]>`
+          insert into vehicle_deals (
+            yard_id, car_id, salesperson_worker_id, broker_worker_id,
+            client_name, client_phone, agreed_price, payment_method, source
           )
-          select c.dealer_id, c.id, ${worker.id}, ${data.customerName},
-            ${data.customerPhone}
+          select c.dealer_id, c.id, null, ${worker.id}, ${data.customerName},
+            ${data.customerPhone}, null, null, 'broker'
           from cars c
           join vehicle_trade_pricing tp
             on tp.car_id = c.id and tp.yard_id = c.dealer_id
@@ -1275,16 +1440,24 @@ export const submitBrokerLead = createServerFn({ method: "POST" })
             and tp.wholesale_price > 0
             and c.dealer_id = ${dealerId}
             and c.is_published
+            and c.deleted_at is null
             and not exists (
               select 1 from vehicle_sales vs where vs.car_id = c.id
             )
           returning id
         `;
-      if (!lead)
+      } catch (error) {
+        if ((error as { code?: string }).code === "23505")
+          throw new Error(
+            "This vehicle already has a lead or deal waiting for the yard.",
+          );
+        throw error;
+      }
+      if (!deal)
         throw new Error(
           "Vehicle not found, not broker-enabled, or no longer available.",
         );
-      return { leadId: lead.id };
+      return { leadId: deal.id, dealId: deal.id };
     });
   });
 
@@ -1769,13 +1942,14 @@ export const reviewVehicleDeal = createServerFn({ method: "POST" })
           id: string;
           car_id: string;
           status: DealStatus;
-          agreed_price: string;
-          salesperson_worker_id: string;
+          agreed_price: string | null;
+          source: "broker" | "salesperson";
+          salesperson_worker_id: string | null;
           broker_worker_id: string | null;
         }[]
       >`
-        select id, car_id, status, agreed_price::text, salesperson_worker_id,
-          broker_worker_id
+        select id, car_id, status, agreed_price::text, source,
+          salesperson_worker_id, broker_worker_id
         from vehicle_deals
         where id = ${data.dealId} and yard_id = ${dealerId}
           and status in ('PENDING', 'DEPOSIT_VERIFIED')
@@ -1805,19 +1979,26 @@ export const reviewVehicleDeal = createServerFn({ method: "POST" })
         return { dealId: deal.id, status: "REJECTED" as const };
       }
 
+      const finalSalePrice = data.agreedPrice ?? Number(deal.agreed_price ?? 0);
+      if (!Number.isSafeInteger(finalSalePrice) || finalSalePrice <= 0)
+        throw new Error(
+          "Enter the agreed sale price before completing this lead.",
+        );
+
       const sale = await insertCompletedSale(transaction, {
         dealerId,
         recordedByWorkerId: reviewer.id,
         carId: deal.car_id,
         brokerWorkerId: deal.broker_worker_id,
         salespersonWorkerId: deal.salesperson_worker_id,
-        finalSalePrice: Number(deal.agreed_price),
+        finalSalePrice,
         // Approving is the manager's explicit confirmation, including pre-order sales.
         allowPreOrder: true,
       });
       await transaction`
         update vehicle_deals
         set status = 'COMPLETED', sale_id = ${sale.saleId},
+          agreed_price = coalesce(${data.agreedPrice ?? null}, agreed_price),
           decided_by_worker_id = ${reviewer.id}, decided_at = now()
         where id = ${deal.id}
       `;
@@ -1975,6 +2156,40 @@ const setDealerWorkerActiveSchema = z.object({
   isActive: z.boolean(),
 });
 
+const updateDealerWorkerPhoneSchema = z.object({
+  dealerId: uuid,
+  workerId: uuid,
+  phone: z
+    .string()
+    .trim()
+    .max(24)
+    .regex(/^[+()\d\s-]*$/, "Enter a valid phone number."),
+});
+
+export const updateDealerWorkerPhone = createServerFn({ method: "POST" })
+  .middleware([requireRailwayAuth, requireRailwaySystemActiveMiddleware])
+  .inputValidator((input: z.input<typeof updateDealerWorkerPhoneSchema>) =>
+    updateDealerWorkerPhoneSchema.parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const actor = principal(context);
+    return withRailwayTransaction(actor, async (transaction) => {
+      await assertDealerWorker(transaction, data.dealerId, actor.userId, [
+        "OWNER",
+      ]);
+      const [worker] = await transaction<{ id: string }[]>`
+        update workers
+        set phone = ${data.phone}
+        where id = ${data.workerId} and dealer_id = ${data.dealerId}
+          and workspace_role in ('BROKER', 'SALESPERSON')
+        returning id
+      `;
+      if (!worker)
+        throw new Error("Broker or salesperson not found in this yard.");
+      return { workerId: worker.id, phone: data.phone };
+    });
+  });
+
 export const setDealerWorkerActive = createServerFn({ method: "POST" })
   .middleware([requireRailwayAuth, requireRailwaySystemActiveMiddleware])
   .inputValidator((input: z.input<typeof setDealerWorkerActiveSchema>) =>
@@ -2055,6 +2270,11 @@ const createDealerWorkerSchema = z.object({
   fullName: z.string().trim().min(2).max(160),
   email: z.string().trim().email().max(254),
   workspaceRole: z.enum(["YARD_MANAGER", "SALESPERSON", "BROKER"]),
+  phone: z
+    .string()
+    .trim()
+    .max(24)
+    .regex(/^[+()\d\s-]*$/, "Enter a valid phone number."),
   temporaryPassword: temporaryPassword.nullable().optional(),
 });
 
@@ -2102,9 +2322,10 @@ export const createDealerWorker = createServerFn({ method: "POST" })
       }
 
       const [worker] = await transaction<{ id: string }[]>`
-        insert into workers (dealer_id, full_name, email, workspace_role)
+        insert into workers (dealer_id, full_name, email, workspace_role, phone)
         values (
-          ${data.dealerId}, ${data.fullName}, ${data.email}, ${data.workspaceRole}
+          ${data.dealerId}, ${data.fullName}, ${data.email},
+          ${data.workspaceRole}, ${data.phone}
         )
         on conflict (dealer_id, email) do nothing
         returning id
@@ -2258,17 +2479,22 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
           plan_tier: PlanTier;
           scheduled_plan_tier: PlanTier | null;
           custom_domain: string | null;
+          logo_url: string | null;
+          brand_color: string;
           deposit_enabled: boolean;
           deposit_amount_kes: string | null;
           payment_method: "paybill" | "till" | "pochi" | "phone";
           payment_number: string;
           payment_account: string | null;
           payment_account_name: string;
+          whatsapp_phone: string;
         }[]
       >`
         select showroom_name, slug, plan_tier, scheduled_plan_tier, custom_domain,
+          logo_url, brand_color,
           deposit_enabled, deposit_amount_kes::text,
-          payment_method, payment_number, payment_account, payment_account_name
+          payment_method, payment_number, payment_account, payment_account_name,
+          whatsapp_phone
         from dealers where id = ${dealerId}
       `;
       if (!dealer) throw new Error("The assigned car yard could not be found.");
@@ -2308,6 +2534,8 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
           source_seller: string | null;
           title_status: string | null;
           logbook_number: string | null;
+          logbook_file_url: string | null;
+          logbook_uploaded_at: string | null;
           import_entry_number: string | null;
           condition_grade: string | null;
           accident_history: string | null;
@@ -2338,7 +2566,8 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
         coalesce(ic.flatbed_transport, 0)::text as flatbed_transport,
         coalesce(tp.wholesale_price, 0)::text as broker_wholesale_price,
         coalesce(tp.broker_commission_rate_percent, 0)::text as broker_commission_rate_percent,
-        c.bay_location, c.source_country, c.source_seller, c.title_status, c.logbook_number,
+        c.bay_location, c.source_country, c.source_seller, c.title_status,
+        c.logbook_number, c.logbook_file_url, c.logbook_uploaded_at::text,
         c.import_entry_number, c.condition_grade, c.accident_history,
         c.service_history, c.inspection_notes
       from cars c
@@ -2402,13 +2631,14 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
           id: string;
           full_name: string;
           email: string;
+          phone: string;
           workspace_role: WorkspaceRole;
           is_active: boolean;
           auth_user_id: string | null;
           commission_rate_percent: string;
         }[]
       >`
-      select id, full_name, email, workspace_role, is_active, auth_user_id,
+      select id, full_name, email, phone, workspace_role, is_active, auth_user_id,
         commission_rate_percent::text
       from workers
       where dealer_id = ${dealerId}
@@ -2494,8 +2724,9 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
           car_id: string;
           client_name: string;
           client_phone: string;
-          agreed_price: string;
-          payment_method: DealPaymentMethod;
+          agreed_price: string | null;
+          payment_method: DealPaymentMethod | null;
+          source: "broker" | "salesperson";
           note: string | null;
           status: DealStatus;
           rejection_reason: string | null;
@@ -2511,8 +2742,9 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
           broker_name: string | null;
         }[]
       >`
-      select d.id, d.car_id, d.client_name, d.client_phone, d.agreed_price::text,
-        d.payment_method, d.note, d.status, d.rejection_reason,
+      select d.id, d.car_id, d.client_name, d.client_phone,
+        d.agreed_price::text, d.payment_method, d.source, d.note,
+        d.status, d.rejection_reason,
         d.created_at::text, d.decided_at::text,
         c.brand, c.model, c.year, c.selling_price::text as list_price,
         s.name as stage_name, s.is_available,
@@ -2584,6 +2816,36 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
       limit 100
     `;
 
+      const documentAuditLogs =
+        data.workspaceRole === "OWNER"
+          ? await transaction<
+              {
+                id: string;
+                vehicle_id: string;
+                vehicle_name: string;
+                downloaded_by_name: string;
+                downloaded_by_email: string;
+                downloaded_by_role: "OWNER" | "YARD_MANAGER";
+                created_at: string;
+              }[]
+            >`
+              select a.id, a.vehicle_id,
+                c.year::text || ' ' || c.brand || ' ' || c.model as vehicle_name,
+                coalesce(w.full_name, a.downloaded_by_user_id::text)
+                  as downloaded_by_name,
+                coalesce(w.email, a.downloaded_by_user_id::text)
+                  as downloaded_by_email,
+                a.downloaded_by_role, a.created_at::text
+              from document_audit_logs a
+              join cars c on c.id = a.vehicle_id and c.dealer_id = a.yard_id
+              left join workers w
+                on w.auth_user_id = a.downloaded_by_user_id
+                  and w.dealer_id = a.yard_id
+              where a.yard_id = ${dealerId}
+              order by a.created_at desc
+            `
+          : [];
+
       const loginStatuses =
         data.workspaceRole === "OWNER"
           ? await loadLoginStatuses(
@@ -2599,8 +2861,9 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
         yardSlug: dealer.slug,
         planTier: effectiveTier,
         customDomain: dealer.custom_domain,
+        logoUrl: dealer.logo_url,
+        brandColor: dealer.brand_color,
         activeVehicleCount: activeInventory.active_vehicle_count,
-        allowAutoVideoReel: billingPlan(effectiveTier).allowAutoVideoReel,
         allowVideoUrl: billingPlan(effectiveTier).allowVideoUrl,
         allowCustomDomain: billingPlan(effectiveTier).allowCustomDomain,
         depositSettings: {
@@ -2612,9 +2875,11 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
           payment_number: dealer.payment_number,
           payment_account: dealer.payment_account,
           payment_account_name: dealer.payment_account_name,
+          whatsapp_phone: dealer.whatsapp_phone,
         },
         currentRole: worker.workspace_role,
         cars: [...cars],
+        documentAuditLogs: [...documentAuditLogs],
         stages: [...stages],
         salespeople: [...salespeople],
         deals: [...deals],
@@ -2660,23 +2925,52 @@ export const submitPartnershipRequest = createServerFn({ method: "POST" })
   .inputValidator((input: z.input<typeof partnershipRequestSchema>) =>
     partnershipRequestSchema.parse(input),
   )
-  .handler(async ({ data }) =>
-    withRailwayTransaction({}, async (transaction) => {
+  .handler(async ({ data }) => {
+    if (data.requestType === "yard_registration")
+      throw new Error("Sign in before submitting a yard registration.");
+    return withRailwayTransaction({}, async (transaction) => {
       await transaction`
         insert into partnership_requests (
           request_type, full_name, email, phone, yard_name, location,
           preferred_tier, notes
         ) values (
           ${data.requestType}, ${data.fullName}, ${data.email}, ${data.phone},
-          ${data.requestType === "yard_registration" ? data.yardName : null},
-          ${data.location},
-          ${data.requestType === "yard_registration" ? data.preferredTier : null},
-          ${data.notes}
+          null, ${data.location}, null, ${data.notes}
         )
       `;
       return { submitted: true };
-    }),
-  );
+    });
+  });
+
+export const submitYardRegistration = createServerFn({ method: "POST" })
+  .middleware([requireRailwayAuth, requireRailwaySystemActiveMiddleware])
+  .inputValidator((input: z.input<typeof yardRegistrationSchema>) =>
+    yardRegistrationSchema.parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const email =
+      typeof context.claims.email === "string"
+        ? context.claims.email.trim().toLowerCase()
+        : "";
+    if (!email)
+      throw new Error("Your signed-in account must have an email address.");
+    return withRailwayTransaction(
+      { userId: uuid.parse(context.userId), workerEmail: email },
+      async (transaction) => {
+        await transaction`
+          insert into partnership_requests (
+            request_type, full_name, email, phone, yard_name, location,
+            preferred_tier, notes
+          ) values (
+            'yard_registration', ${data.fullName}, ${email}, ${data.phone},
+            ${data.yardName}, ${data.location}, ${data.preferredTier},
+            ${data.notes}
+          )
+        `;
+        return { submitted: true };
+      },
+    );
+  });
 
 export const resolveAuthenticatedPortalAccess = createServerFn({
   method: "GET",
@@ -2718,9 +3012,11 @@ export const resolveAuthenticatedPortalAccess = createServerFn({
       `;
 
       const [application] = email
-        ? await transaction<{ status: string }[]>`
-            select status from partnership_requests
-            where email = ${email}
+        ? await transaction<
+            { status: string; developer_response: string | null }[]
+          >`
+            select status, developer_response from partnership_requests
+            where email = ${email} and request_type = 'yard_registration'
             order by created_at desc
             limit 1
           `
@@ -2735,6 +3031,7 @@ export const resolveAuthenticatedPortalAccess = createServerFn({
         })),
         isDeveloper: Boolean(platformAdmin),
         applicationStatus: application?.status ?? null,
+        applicationResponse: application?.developer_response ?? null,
       };
     });
   });
@@ -3007,12 +3304,13 @@ export const getDeveloperDashboard = createServerFn({ method: "GET" })
             location: string | null;
             preferred_tier: string | null;
             notes: string | null;
-            status: string;
+            status: "pending" | "approved" | "rejected";
+            developer_response: string | null;
             created_at: string;
           }[]
         >`
           select id, request_type, full_name, email, phone, yard_name, location,
-            preferred_tier, notes, status, created_at::text
+            preferred_tier, notes, status, developer_response, created_at::text
           from partnership_requests
           order by (status = 'pending') desc, created_at desc
           limit 100
@@ -3043,7 +3341,8 @@ export const updatePartnershipRequestStatus = createServerFn({ method: "POST" })
       async (transaction) => {
         const [request] = await transaction<{ id: string }[]>`
           update partnership_requests
-          set status = ${data.status}
+          set status = ${data.status},
+              developer_response = nullif(${data.response}, '')
           where id = ${data.requestId}
           returning id
         `;

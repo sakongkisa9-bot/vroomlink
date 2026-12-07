@@ -1,9 +1,23 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { getRailwayClient, withRailwayTransaction } from "./railway.server";
-import { billingPlan, calculateSetupFee, type PlanTier } from "./billing-plans";
+import {
+  billingPlan,
+  calculateSetupFee,
+  planLimitViolations,
+  type PlanTier,
+} from "./billing-plans";
+import { isValidPaystackEmail } from "./billing-email-validation";
 import { sendBillingReceipt } from "./billing-email";
 
 export type BillingProvider = "mpesa" | "paystack";
+
+export function isMpesaSimulationEnabled() {
+  return (
+    process.env["MPESA_ENV"] === "sandbox" ||
+    process.env["MPESA_ENVIRONMENT"] === "sandbox" ||
+    process.env["NODE_ENV"] !== "production"
+  );
+}
 
 type CheckoutDetails = {
   attemptId: string;
@@ -21,9 +35,19 @@ type CheckoutDetails = {
 const tierOrder: PlanTier[] = ["growth", "pro", "enterprise"];
 
 export async function startBillingCheckoutForUser(
-  input: { planTier: PlanTier; provider: BillingProvider; phone?: string },
+  input: {
+    planTier: PlanTier;
+    provider: BillingProvider;
+    phone?: string;
+    billingEmail?: string;
+  },
   user: { userId: string; workerEmail: string },
 ) {
+  if (input.provider === "paystack")
+    throw new Error(
+      "Card auto-renew is not active yet. Use M-Pesa Paybill for instant activation.",
+    );
+
   const checkout = await withRailwayTransaction(user, async (transaction) => {
     const [owner] = await transaction<
       {
@@ -32,11 +56,15 @@ export async function startBillingCheckoutForUser(
         slug: string;
         email: string;
         plan_tier: PlanTier;
+        subscription_status: string;
+        period_end: string | null;
         setup_fee_paid: boolean;
         plan_locked_until: string | null;
       }[]
     >`
       select d.id as dealer_id, d.showroom_name, d.slug, w.email, d.plan_tier,
+        d.subscription_status,
+        coalesce(d.current_period_end, d.subscription_expires_at)::text as period_end,
         d.setup_fee_paid, d.plan_locked_until::text
       from workers w join dealers d on d.id = w.dealer_id
       where w.auth_user_id = ${user.userId} and w.is_active
@@ -45,20 +73,62 @@ export async function startBillingCheckoutForUser(
       order by w.created_at asc limit 1
     `;
     if (!owner) throw new Error("Owner access is required to manage billing.");
+    const now = new Date();
+    const isLocked =
+      owner.subscription_status === "past_due" ||
+      owner.subscription_status === "suspended" ||
+      !owner.period_end ||
+      new Date(owner.period_end) <= now;
     const tierChange =
       tierOrder.indexOf(input.planTier) - tierOrder.indexOf(owner.plan_tier);
-    if (tierChange < 0) {
-      if (
-        owner.plan_locked_until &&
-        new Date(owner.plan_locked_until) > new Date()
-      )
-        throw new Error(
-          `Plan changes are locked until ${new Date(owner.plan_locked_until).toLocaleDateString()}.`,
-        );
+    if (tierChange < 0 && !isLocked) {
       throw new Error(
         "Downgrades take effect at the end of the billing period. Use Schedule downgrade instead.",
       );
     }
+    if (tierChange < 0) {
+      const [usage] = await transaction<
+        {
+          active_vehicles: number;
+          managers: number;
+          salespeople: number;
+          brokers: number;
+        }[]
+      >`
+        select
+          (select count(*)::integer from cars c where c.dealer_id = ${owner.dealer_id}
+            and c.deleted_at is null and not exists (
+              select 1 from vehicle_sales vs where vs.car_id = c.id
+            )) as active_vehicles,
+          count(*) filter (where workspace_role = 'YARD_MANAGER')::integer as managers,
+          count(*) filter (where workspace_role = 'SALESPERSON')::integer as salespeople,
+          count(*) filter (where workspace_role = 'BROKER')::integer as brokers
+        from workers where dealer_id = ${owner.dealer_id} and is_active
+      `;
+      const violations = planLimitViolations(input.planTier, {
+        activeVehicles: usage!.active_vehicles,
+        managers: usage!.managers,
+        salespeople: usage!.salespeople,
+        brokers: usage!.brokers,
+      });
+      if (violations.length) {
+        const messages = [...violations];
+        if (input.planTier === "growth" && usage!.active_vehicles > 35) {
+          messages.splice(
+            0,
+            messages.length,
+            `You have ${usage!.active_vehicles} active vehicles; archive excess vehicles after unlocking or choose Pro Yard for unlimited stock`,
+            ...violations.filter(
+              (violation) => !violation.startsWith("archive or sell vehicles"),
+            ),
+          );
+        }
+        throw new Error(`Cannot choose this plan yet: ${messages.join("; ")}.`);
+      }
+    }
+    const billingEmail = input.billingEmail?.trim() || owner.email;
+    if (input.provider === "paystack" && !isValidPaystackEmail(billingEmail))
+      throw new Error("Enter a valid billing email address for Paystack.");
     const target = billingPlan(input.planTier);
     const setupFee = calculateSetupFee(
       owner.plan_tier,
@@ -79,7 +149,7 @@ export async function startBillingCheckoutForUser(
       dealerId: owner.dealer_id,
       yardName: owner.showroom_name,
       yardSlug: owner.slug,
-      email: owner.email,
+      email: billingEmail,
       currentTier: owner.plan_tier,
       targetTier: input.planTier,
       amountKsh,
@@ -208,6 +278,8 @@ export async function initializeBillingPayment(
       return {
         provider,
         checkoutRequestId: result.CheckoutRequestID,
+        amountKsh: checkout.amountKsh,
+        sandboxSimulationEnabled: isMpesaSimulationEnabled(),
         message: "Check your phone and enter your M-Pesa PIN.",
       };
     } catch (error) {
@@ -348,10 +420,7 @@ export async function completeBillingAttempt(input: {
       ? new Date(attempt.current_period_end)
       : now;
     const requestedTier = attempt.plan_tier;
-    const nextTier =
-      attempt.scheduled_plan_tier && priorEnd <= now
-        ? attempt.scheduled_plan_tier
-        : requestedTier;
+    const nextTier = requestedTier;
     const isUpgrade =
       tierOrder.indexOf(nextTier) >
       tierOrder.indexOf(attempt.plan_tier_current);
@@ -379,8 +448,7 @@ export async function completeBillingAttempt(input: {
     await transaction`
       update dealers set
         plan_tier = ${nextTier},
-        scheduled_plan_tier = case when ${attempt.scheduled_plan_tier}::text is not null
-          and ${priorEnd <= now} then null else scheduled_plan_tier end,
+        scheduled_plan_tier = null,
         subscription_status = 'active',
         current_period_end = ${periodEnd.toISOString()},
         subscription_expires_at = ${periodEnd.toISOString()},

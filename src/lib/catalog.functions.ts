@@ -2,8 +2,10 @@ import { createServerFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
 import { z } from "zod";
 import { requireRailwaySystemActiveMiddleware } from "@/integrations/railway-middleware";
+import { normalizeCustomDomainHost } from "./custom-domain";
 
 export type { PublicVehicle, PublicYard } from "./catalog.types";
+export { normalizeCustomDomainHost } from "./custom-domain";
 
 export const getSystemStatus = createServerFn({ method: "GET" }).handler(
   async () => {
@@ -34,8 +36,12 @@ export const resolveCustomDomainYard = createServerFn({ method: "GET" })
     const request = getRequest();
     const host = request?.headers.get("host")?.trim();
     if (!host) return null;
-    const normalized = host.split(":")[0]?.toLowerCase() ?? "";
-    if (["localhost", "127.0.0.1", "0.0.0.0"].includes(normalized)) return null;
+    const normalized = normalizeCustomDomainHost(host);
+    if (!normalized) return null;
+    if (
+      ["localhost", "127.0.0.1", "0.0.0.0", "[::1]"].includes(normalized)
+    )
+      return null;
     const { getRailwayCustomDomainYard } = await import("./railway.server");
     return getRailwayCustomDomainYard(normalized);
   });
@@ -93,6 +99,45 @@ const customerDepositProofSchema = z.object({
     .regex(/^[A-Z0-9]{6,16}$/, "Enter a valid M-Pesa transaction code"),
   ref: z.string().uuid().optional(),
 });
+
+const publicReferralActivitySchema = z.object({
+  yardSlug: publicYardSchema.shape.slug,
+  brokerId: z.string().uuid(),
+  vehicleId: z.string().uuid().optional(),
+  activityType: z.enum(["visit", "viewing", "deposit", "whatsapp"]),
+});
+const publicBrokerPhoneSchema = z.object({
+  yardSlug: publicYardSchema.shape.slug,
+  brokerId: z.string().uuid(),
+});
+
+export const getPublicBrokerPhone = createServerFn({ method: "GET" })
+  .middleware([requireRailwaySystemActiveMiddleware])
+  .inputValidator((input: z.input<typeof publicBrokerPhoneSchema>) =>
+    publicBrokerPhoneSchema.parse(input),
+  )
+  .handler(async ({ data }) => {
+    const { getRailwayPublicBrokerPhone } = await import("./railway.server");
+    return getRailwayPublicBrokerPhone(data.yardSlug, data.brokerId);
+  });
+
+export const recordPublicBrokerReferralActivity = createServerFn({
+  method: "POST",
+})
+  .middleware([requireRailwaySystemActiveMiddleware])
+  .inputValidator((input: z.input<typeof publicReferralActivitySchema>) =>
+    publicReferralActivitySchema.parse(input),
+  )
+  .handler(async ({ data }) => {
+    const { recordRailwayBrokerReferralActivity } =
+      await import("./railway.server");
+    return recordRailwayBrokerReferralActivity({
+      yardSlug: data.yardSlug,
+      brokerId: data.brokerId,
+      activityType: data.activityType,
+      ...(data.vehicleId ? { vehicleId: data.vehicleId } : {}),
+    });
+  });
 
 export const submitCustomerDepositProof = createServerFn({ method: "POST" })
   .middleware([requireRailwaySystemActiveMiddleware])

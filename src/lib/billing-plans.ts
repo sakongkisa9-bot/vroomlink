@@ -11,7 +11,6 @@ type PlanLimits = {
   maxBrokers: number | null;
   allowDeposits: boolean;
   allowVideoUrl: boolean;
-  allowAutoVideoReel: boolean;
   allowCustomDomain: boolean;
   onboardingSummary: string;
   badge?: string;
@@ -30,7 +29,6 @@ export const PLAN_LIMITS: Record<PlanTier, PlanLimits> = {
     maxBrokers: 5,
     allowDeposits: true,
     allowVideoUrl: false,
-    allowAutoVideoReel: false,
     allowCustomDomain: false,
     onboardingSummary:
       "We upload up to 10 cars, configure your import stages, and generate your yard QR code.",
@@ -52,7 +50,6 @@ export const PLAN_LIMITS: Record<PlanTier, PlanLimits> = {
     maxBrokers: null,
     allowDeposits: true,
     allowVideoUrl: true,
-    allowAutoVideoReel: false,
     allowCustomDomain: false,
     onboardingSummary:
       "We upload up to 25 cars + live training for your managers, salespeople, and brokers.",
@@ -75,15 +72,14 @@ export const PLAN_LIMITS: Record<PlanTier, PlanLimits> = {
     maxBrokers: null,
     allowDeposits: true,
     allowVideoUrl: true,
-    allowAutoVideoReel: true,
     allowCustomDomain: true,
     onboardingSummary:
-      "We upload up to 40 cars + your own custom domain (www.youryard.co.ke) & white-label branding.",
+      "White-glove onboarding for up to 40 vehicles, plus live team training.",
     features: [
-      "Everything in Pro Yard",
-      "Browser-based promo video reel generator",
-      "Custom domain and white-label branding",
-      "Onboarding upload of up to 40 cars",
+      "Unlimited active vehicles, managers, salespeople, and brokers",
+      "Your own independent custom domain (www.youryard.co.ke) and white-label dealership branding: custom logo, brand color, and zero VroomLink branding",
+      "Walkaround video embeds on listings",
+      "White-glove onboarding of up to 40 vehicles + live team training",
     ],
   },
 };

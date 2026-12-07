@@ -210,10 +210,10 @@ app = spawn(
     env: {
       ...process.env,
       DATABASE_URL,
-      BETTER_AUTH_URL: APP_URL,
-      BETTER_AUTH_SECRET: "local-development-only-secret-do-not-deploy",
-      GOOGLE_CLIENT_ID: "",
-      GOOGLE_CLIENT_SECRET: "",
+      BETTER_AUTH_URL: process.env.BETTER_AUTH_URL || APP_URL,
+      BETTER_AUTH_SECRET:
+        process.env.BETTER_AUTH_SECRET ||
+        "local-development-only-secret-do-not-deploy",
     },
   },
 );

@@ -74,7 +74,6 @@ describe("VroomLink billing plans", () => {
       maxBrokers: 5,
       allowDeposits: true,
       allowVideoUrl: false,
-      allowAutoVideoReel: false,
       allowCustomDomain: false,
       onboardingSummary:
         "We upload up to 10 cars, configure your import stages, and generate your yard QR code.",
@@ -85,7 +84,6 @@ describe("VroomLink billing plans", () => {
       maxSalespeople: null,
       maxBrokers: null,
       allowVideoUrl: true,
-      allowAutoVideoReel: false,
       allowCustomDomain: false,
     });
     expect(PLAN_LIMITS.enterprise).toMatchObject({
@@ -94,8 +92,13 @@ describe("VroomLink billing plans", () => {
       maxSalespeople: null,
       maxBrokers: null,
       allowVideoUrl: true,
-      allowAutoVideoReel: true,
       allowCustomDomain: true,
     });
+    expect(PLAN_LIMITS.enterprise.features).toEqual([
+      "Unlimited active vehicles, managers, salespeople, and brokers",
+      "Your own independent custom domain (www.youryard.co.ke) and white-label dealership branding: custom logo, brand color, and zero VroomLink branding",
+      "Walkaround video embeds on listings",
+      "White-glove onboarding of up to 40 vehicles + live team training",
+    ]);
   });
 });

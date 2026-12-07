@@ -1,5 +1,6 @@
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
+import type { CSSProperties } from "react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { z } from "zod";
 import { ArrowLeft, Copy, MessageCircle, Search } from "lucide-react";
@@ -9,13 +10,17 @@ import { SiteHeader } from "@/components/SiteHeader";
 import {
   getPublicYardMarketplace,
   createBookingDeposit,
+  getPublicBrokerPhone,
+  recordPublicBrokerReferralActivity,
   submitCustomerDepositProof,
 } from "@/lib/catalog.functions";
 import { resolveAuthenticatedPortalAccess } from "@/lib/railway-admin.functions";
 import type { PublicVehicle, PublicYard } from "@/lib/catalog.types";
-import { formatKsh } from "@/lib/format";
+import { formatKsh, formatKenyaWhatsAppNumber } from "@/lib/format";
 import { StatusBadge } from "@/components/StatusBadge";
 import { YardQrCodeButton } from "@/components/YardQrCodeButton";
+import { VehiclePhotoGallery } from "@/components/VehiclePhotoGallery";
+import { VehicleWalkaroundVideo } from "@/components/VehicleWalkaroundVideo";
 import {
   Dialog,
   DialogContent,
@@ -93,11 +98,67 @@ function PublicYardShowroom() {
   const navigate = Route.useNavigate();
   const { data: session } = authClient.useSession();
   const resolveAccess = useServerFn(resolveAuthenticatedPortalAccess);
+  const loadBrokerPhone = useServerFn(getPublicBrokerPhone);
+  const recordReferralActivity = useServerFn(
+    recordPublicBrokerReferralActivity,
+  );
   const [staffContext, setStaffContext] = useState<{
     role?: "OWNER" | "YARD_MANAGER" | "SALESPERSON" | "BROKER" | undefined;
     canReturnToDashboard: boolean;
   } | null>(null);
   const [selected, setSelected] = useState<PublicVehicle | null>(null);
+  const [persistedReferral, setPersistedReferral] = useState<string>();
+  const [brokerPhone, setBrokerPhone] = useState<string | null>(null);
+  const [brokerPhoneLoading, setBrokerPhoneLoading] = useState(false);
+  const referral = search.ref ?? persistedReferral;
+
+  useEffect(() => {
+    const referralKey = `vroomlink:referral:${slug}`;
+    const savedReferral = window.sessionStorage.getItem(referralKey);
+    const nextReferral = search.ref || savedReferral || undefined;
+    if (search.ref) {
+      window.sessionStorage.setItem(referralKey, search.ref);
+    }
+    setPersistedReferral(nextReferral);
+  }, [search.ref, slug]);
+
+  useEffect(() => {
+    if (!referral || !z.string().uuid().safeParse(referral).success) {
+      setBrokerPhone(null);
+      setBrokerPhoneLoading(false);
+      return;
+    }
+    setBrokerPhone(null);
+    setBrokerPhoneLoading(true);
+    let active = true;
+    void loadBrokerPhone({ data: { yardSlug: slug, brokerId: referral } })
+      .then((phone) => {
+        if (active) setBrokerPhone(phone);
+      })
+      .catch((error: unknown) => {
+        console.error("Could not load broker WhatsApp contact", error);
+        toast.error("Could not load the broker's WhatsApp contact.");
+      })
+      .finally(() => {
+        if (active) setBrokerPhoneLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [loadBrokerPhone, referral, slug]);
+
+  useEffect(() => {
+    if (!referral || !z.string().uuid().safeParse(referral).success) return;
+    const visitKey = `vroomlink:referral-visit:${slug}:${referral}`;
+    if (window.sessionStorage.getItem(visitKey)) return;
+    window.sessionStorage.setItem(visitKey, "1");
+    void recordReferralActivity({
+      data: { yardSlug: slug, brokerId: referral, activityType: "visit" },
+    }).catch((error: unknown) => {
+      console.error("Could not record broker referral visit", error);
+      toast.error("Could not record this broker referral visit.");
+    });
+  }, [recordReferralActivity, referral, slug]);
 
   useEffect(() => {
     if (!session) {
@@ -165,7 +226,12 @@ function PublicYardShowroom() {
   if (!yard) return null;
 
   return (
-    <div className="min-h-screen bg-[#091113] text-slate-100">
+    <div
+      className="white-label-theme min-h-screen bg-[#091113] text-slate-100"
+      style={
+        { "--brand-primary": yard.brand_color ?? "#14b8a6" } as CSSProperties
+      }
+    >
       <SiteHeader preferredYardSlug={slug} />
       {staffContext?.role && staffContext.canReturnToDashboard && (
         <div className="border-b border-teal-300/10 bg-[#10201d] px-4 py-2 text-center text-xs text-teal-100">
@@ -338,7 +404,9 @@ function PublicYardShowroom() {
         <ShowroomVehicleDialog
           vehicle={selected}
           yard={yard}
-          referral={search.ref}
+          referral={referral}
+          brokerPhone={brokerPhone}
+          brokerPhoneLoading={brokerPhoneLoading}
           onOpenChange={(open) => !open && setSelected(null)}
         />
       )}
@@ -350,11 +418,15 @@ function ShowroomVehicleDialog({
   vehicle,
   yard,
   referral,
+  brokerPhone,
+  brokerPhoneLoading,
   onOpenChange,
 }: {
   vehicle: PublicVehicle;
   yard: PublicYard;
   referral?: string | undefined;
+  brokerPhone: string | null;
+  brokerPhoneLoading: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   const submitBooking = useServerFn(createBookingDeposit);
@@ -364,8 +436,44 @@ function ShowroomVehicleDialog({
   const [depositOpen, setDepositOpen] = useState(false);
   const [depositBusy, setDepositBusy] = useState(false);
   const [depositSubmitted, setDepositSubmitted] = useState(false);
+  const recordReferralActivity = useServerFn(
+    recordPublicBrokerReferralActivity,
+  );
   const title = `${vehicle.year} ${vehicle.make} ${vehicle.model}`;
-  const whatsapp = `https://wa.me/${vehicle.yard?.whatsapp_phone ?? "254700000000"}?text=${encodeURIComponent(`Hi, I'm interested in the ${title} (${formatKsh(vehicle.price_ksh)}) at ${yard.name}.${referral ? ` Ref: ${referral}` : ""}`)}`;
+  const whatsappNumber =
+    formatKenyaWhatsAppNumber(brokerPhone) ??
+    formatKenyaWhatsAppNumber(yard.whatsapp_phone);
+  const whatsapp = whatsappNumber
+    ? `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(`Hi, I'm interested in the ${title} (${formatKsh(vehicle.price_ksh)}) at ${yard.name}.${referral ? ` Ref: ${referral}` : ""}`)}`
+    : null;
+  const canAcceptDeposit =
+    Boolean(yard.deposit_enabled) && Boolean(yard.payment_number?.trim());
+
+  async function chatOnWhatsApp() {
+    if (!whatsapp) return;
+    const chatWindow = window.open("about:blank", "_blank");
+    if (!chatWindow) {
+      toast.error("Allow pop-ups to open WhatsApp.");
+      return;
+    }
+    chatWindow.opener = null;
+    if (referral && z.string().uuid().safeParse(referral).success) {
+      try {
+        await recordReferralActivity({
+          data: {
+            yardSlug: yard.slug,
+            brokerId: referral,
+            vehicleId: vehicle.id,
+            activityType: "whatsapp",
+          },
+        });
+      } catch (error) {
+        console.error("Could not record broker WhatsApp referral", error);
+        toast.error("Could not record this broker referral activity.");
+      }
+    }
+    chatWindow.location.href = whatsapp;
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -456,27 +564,7 @@ function ShowroomVehicleDialog({
             </DialogDescription>
           </DialogHeader>
           <div className="grid lg:grid-cols-[1.25fr_0.75fr]">
-            <div className="bg-black">
-              <div className="aspect-[16/10] overflow-hidden">
-                <img
-                  src={vehicle.images[0] || "/cars/prado.jpg"}
-                  alt={title}
-                  className="h-full w-full object-cover"
-                />
-              </div>
-              {vehicle.images.length > 1 && (
-                <div className="grid grid-cols-4 gap-1 p-2">
-                  {vehicle.images.map((image) => (
-                    <img
-                      key={image}
-                      src={image}
-                      alt=""
-                      className="aspect-[4/3] w-full object-cover"
-                    />
-                  ))}
-                </div>
-              )}
-            </div>
+            <VehiclePhotoGallery images={vehicle.images} title={title} />
             <div className="p-5 sm:p-6">
               <button
                 type="button"
@@ -493,6 +581,9 @@ function ShowroomVehicleDialog({
               <p className="mt-1 text-2xl font-bold text-teal-300">
                 {formatKsh(vehicle.price_ksh)}
               </p>
+              {vehicle.video_url && (
+                <VehicleWalkaroundVideo videoUrl={vehicle.video_url} />
+              )}
               <dl className="mt-5 grid grid-cols-2 gap-x-4 gap-y-3 border-y border-white/10 py-4 text-sm">
                 {[
                   ["Mileage", `${vehicle.mileage_km.toLocaleString()} km`],
@@ -542,17 +633,24 @@ function ShowroomVehicleDialog({
                     placeholder="Preferred date or note"
                     className="min-h-20 w-full border border-white/10 bg-white/[0.05] px-3 py-2 text-sm outline-none"
                   />
-                  {yard.deposit_enabled && vehicle.is_available && (
+                  {canAcceptDeposit && vehicle.is_available && (
                     <div className="grid grid-cols-2 gap-2">
-                      <a
-                        href={whatsapp}
-                        target="_blank"
-                        rel="noreferrer"
+                      <button
+                        type="button"
+                        onClick={() => void chatOnWhatsApp()}
+                        disabled={!whatsapp || brokerPhoneLoading}
+                        title={
+                          brokerPhoneLoading
+                            ? "Loading broker WhatsApp number…"
+                            : whatsapp
+                              ? undefined
+                              : "WhatsApp number not configured yet"
+                        }
                         className="flex h-11 items-center justify-center gap-2 bg-[#25D366] px-2 text-center text-sm font-bold text-[#092d32]"
                       >
                         <MessageCircle className="h-4 w-4 shrink-0" /> Chat on
                         WhatsApp
-                      </a>
+                      </button>
                       <button
                         type="button"
                         onClick={() => {
@@ -565,15 +663,22 @@ function ShowroomVehicleDialog({
                       </button>
                     </div>
                   )}
-                  {!(yard.deposit_enabled && vehicle.is_available) && (
-                    <a
-                      href={whatsapp}
-                      target="_blank"
-                      rel="noreferrer"
+                  {!(canAcceptDeposit && vehicle.is_available) && (
+                    <button
+                      type="button"
+                      onClick={() => void chatOnWhatsApp()}
+                      disabled={!whatsapp || brokerPhoneLoading}
+                      title={
+                        brokerPhoneLoading
+                          ? "Loading broker WhatsApp number…"
+                          : whatsapp
+                            ? undefined
+                            : "WhatsApp number not configured yet"
+                      }
                       className="flex h-11 items-center justify-center gap-2 bg-[#25D366] font-bold text-[#092d32]"
                     >
                       <MessageCircle className="h-4 w-4" /> Chat on WhatsApp
-                    </a>
+                    </button>
                   )}
                   <button
                     type="submit"

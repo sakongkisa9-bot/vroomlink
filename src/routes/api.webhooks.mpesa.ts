@@ -3,6 +3,7 @@ import {
   completeBillingAttempt,
   failBillingAttempt,
   findMpesaAttempt,
+  isMpesaSimulationEnabled,
 } from "@/lib/billing.server";
 
 function callbackItems(value: unknown) {
@@ -22,6 +23,14 @@ function callbackItems(value: unknown) {
 
 async function handleMpesaCallback({ request }: { request: Request }) {
   try {
+    if (
+      request.headers.get("x-vroomlink-sandbox-simulation") === "1" &&
+      !isMpesaSimulationEnabled()
+    )
+      return Response.json(
+        { ResultCode: 1, ResultDesc: "Sandbox simulation is disabled" },
+        { status: 403 },
+      );
     const body = (await request.json()) as {
       Body?: {
         stkCallback?: {

@@ -1,4 +1,5 @@
 import { useState, type FormEvent, type ReactNode } from "react";
+import { useRouteContext } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { authClient } from "@/integrations/auth-client";
@@ -76,6 +77,7 @@ function ChangeTemporaryPassword() {
 
 export function PortalAccessGate({ children }: { children: ReactNode }) {
   const { data: session, isPending, error } = authClient.useSession();
+  const { customDomainYard } = useRouteContext({ from: "__root__" });
 
   if (isPending) {
     return (
@@ -93,8 +95,8 @@ export function PortalAccessGate({ children }: { children: ReactNode }) {
         <section className="w-full max-w-md rounded-2xl border bg-card p-8 text-center shadow-sm">
           <h1 className="text-2xl font-bold">Sign in to continue</h1>
           <p className="mt-2 text-sm text-muted-foreground">
-            This workspace is private. Sign in with your VroomLink account to
-            continue.
+            This workspace is private. Sign in with your{" "}
+            {customDomainYard ? "account" : "VroomLink account"} to continue.
           </p>
           {error && (
             <p role="alert" className="mt-4 text-sm text-destructive">
@@ -102,7 +104,7 @@ export function PortalAccessGate({ children }: { children: ReactNode }) {
             </p>
           )}
           <div className="mt-6 flex justify-center">
-            <PortalAuthControl />
+            <PortalAuthControl whiteLabel={Boolean(customDomainYard)} />
           </div>
         </section>
       </main>

@@ -38,7 +38,7 @@ function shareOnWhatsApp(car: Car, yardName: string, yardSlug: string) {
     `More from ${yardName}: ${origin}/y/${encodeURIComponent(yardSlug)}`,
   ].join("\n");
   window.open(
-    `https://wa.me/?text=${encodeURIComponent(message)}`,
+    `https://api.whatsapp.com/send?text=${encodeURIComponent(message)}`,
     "_blank",
     "noopener,noreferrer",
   );
@@ -349,7 +349,7 @@ export function SalespersonWorkspace({
       <SubscriptionExpiredScreen
         owner={false}
         yardName={lockedYardName}
-        yardSlug={lockedYardSlug ?? undefined}
+        {...(lockedYardSlug ? { yardSlug: lockedYardSlug } : {})}
       />
     );
   }

@@ -1,20 +1,29 @@
 ﻿import { betterAuth } from "better-auth";
 import { Pool } from "pg";
-import { isLocalDatabase } from "@/lib/railway.server";
+import {
+  getRailwayCustomDomainYard,
+  isLocalDatabase,
+} from "@/lib/railway.server";
+import { normalizeCustomDomainHost } from "@/lib/custom-domain";
 
-function createAuth() {
+let databasePool: Pool | undefined;
+
+function createAuth(authBaseURL?: string) {
   const databaseUrl = process.env["DATABASE_URL"];
   const secret = process.env["BETTER_AUTH_SECRET"];
   const baseURL = process.env["BETTER_AUTH_URL"];
   if (!databaseUrl) throw new Error("Missing DATABASE_URL for Railway auth.");
   if (!secret || secret.length < 32)
-    throw new Error("Set BETTER_AUTH_SECRET to a random value of at least 32 characters.");
-  if (!baseURL) throw new Error("Set BETTER_AUTH_URL to the deployed app origin.");
+    throw new Error(
+      "Set BETTER_AUTH_SECRET to a random value of at least 32 characters.",
+    );
+  if (!baseURL)
+    throw new Error("Set BETTER_AUTH_URL to the deployed app origin.");
 
   const googleClientId = process.env["GOOGLE_CLIENT_ID"];
   const googleClientSecret = process.env["GOOGLE_CLIENT_SECRET"];
 
-  const pool = new Pool({
+  databasePool ??= new Pool({
     connectionString: databaseUrl,
     ssl: isLocalDatabase(databaseUrl) ? false : { rejectUnauthorized: false },
     max: 5,
@@ -22,15 +31,20 @@ function createAuth() {
 
   return betterAuth({
     appName: "VroomLink",
-    baseURL,
+    baseURL: authBaseURL ?? baseURL,
     secret,
-    trustedOrigins: [baseURL],
-    database: pool,
+    trustedOrigins: authBaseURL ? [authBaseURL] : [baseURL],
+    database: databasePool,
     // Accounts come from Google sign-in or an owner-issued temporary password, never public sign-up.
     emailAndPassword: { enabled: true, disableSignUp: true },
     socialProviders:
       googleClientId && googleClientSecret
-        ? { google: { clientId: googleClientId, clientSecret: googleClientSecret } }
+        ? {
+            google: {
+              clientId: googleClientId,
+              clientSecret: googleClientSecret,
+            },
+          }
         : {},
     user: {
       additionalFields: {
@@ -67,8 +81,42 @@ function createAuth() {
 }
 
 let authInstance: ReturnType<typeof createAuth> | undefined;
+const customDomainAuthInstances = new Map<
+  string,
+  ReturnType<typeof createAuth>
+>();
 
 export function getRailwayAuth() {
   authInstance ??= createAuth();
   return authInstance;
+}
+
+export async function getRailwayAuthForRequest(request: Request) {
+  const requestHost = request.headers.get("host");
+  if (!requestHost) return getRailwayAuth();
+
+  const normalizedHost = normalizeCustomDomainHost(requestHost);
+  if (!normalizedHost) return getRailwayAuth();
+  const yard = await getRailwayCustomDomainYard(normalizedHost);
+  if (!yard) return getRailwayAuth();
+
+  const configuredBaseURL = process.env["BETTER_AUTH_URL"];
+  if (!configuredBaseURL)
+    throw new Error("Set BETTER_AUTH_URL to the deployed app origin.");
+
+  let customOrigin: string;
+  try {
+    customOrigin = new URL(
+      `${new URL(configuredBaseURL).protocol}//${requestHost}`,
+    ).origin;
+  } catch {
+    return getRailwayAuth();
+  }
+
+  let instance = customDomainAuthInstances.get(customOrigin);
+  if (!instance) {
+    instance = createAuth(customOrigin);
+    customDomainAuthInstances.set(customOrigin, instance);
+  }
+  return instance;
 }

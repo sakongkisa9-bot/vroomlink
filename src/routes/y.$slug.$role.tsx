@@ -17,8 +17,8 @@ export const Route = createFileRoute("/y/$slug/$role")({
     meta: [
       {
         title: loaderData
-          ? `${loaderData.yardName} ${loaderData.role.replaceAll("_", " ")} Portal | VroomLink`
-          : "Yard Portal | VroomLink",
+          ? `${loaderData.yardName} ${loaderData.role.replaceAll("_", " ")} Portal`
+          : "Yard Portal",
       },
     ],
   }),

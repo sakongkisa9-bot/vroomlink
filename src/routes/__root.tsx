@@ -9,11 +9,14 @@ import {
   Scripts,
   type ErrorComponentProps,
 } from "@tanstack/react-router";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, type CSSProperties, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
-import { getSystemStatus } from "../lib/catalog.functions";
+import {
+  getSystemStatus,
+  resolveCustomDomainYard,
+} from "../lib/catalog.functions";
 import { MaintenanceScreen } from "../components/MaintenanceScreen";
 import { PortalAccessGate } from "../components/PortalAccessGate";
 import { Toaster } from "../components/ui/sonner";
@@ -124,7 +127,8 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     // Global kill-switch gate: every page checks the system flag before rendering.
     beforeLoad: async () => {
       const { active } = await getSystemStatus();
-      return { systemActive: active };
+      const customDomainYard = active ? await resolveCustomDomainYard() : null;
+      return { systemActive: active, customDomainYard };
     },
     shellComponent: RootShell,
     component: RootComponent,
@@ -148,7 +152,8 @@ function RootShell({ children }: { children: ReactNode }) {
 }
 
 function RootComponent() {
-  const { queryClient, systemActive } = Route.useRouteContext();
+  const { queryClient, systemActive, customDomainYard } =
+    Route.useRouteContext();
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
   });
@@ -179,15 +184,24 @@ function RootComponent() {
     );
   }
 
+  const brandStyle = customDomainYard
+    ? ({ "--brand-primary": customDomainYard.brandColor } as CSSProperties)
+    : undefined;
+
   return (
     <QueryClientProvider client={queryClient}>
-      {isPublicMarketPath ? (
-        <Outlet />
-      ) : (
-        <PortalAccessGate>
+      <div
+        className={customDomainYard ? "white-label-theme" : undefined}
+        style={brandStyle}
+      >
+        {isPublicMarketPath ? (
           <Outlet />
-        </PortalAccessGate>
-      )}
+        ) : (
+          <PortalAccessGate>
+            <Outlet />
+          </PortalAccessGate>
+        )}
+      </div>
       <Toaster richColors />
     </QueryClientProvider>
   );

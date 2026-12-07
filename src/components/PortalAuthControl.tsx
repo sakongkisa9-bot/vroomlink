@@ -15,7 +15,7 @@ import {
   setAccountPassword,
 } from "@/lib/railway-admin.functions";
 
-export function PortalAuthControl() {
+export function PortalAuthControl({ whiteLabel = false }: { whiteLabel?: boolean }) {
   const { data: session } = authClient.useSession();
   const initial = session?.user.email?.trim().charAt(0).toUpperCase() || "U";
   const [open, setOpen] = useState(false);
@@ -160,7 +160,13 @@ export function PortalAuthControl() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              {session ? "Your VroomLink account" : "Sign in to VroomLink"}
+              {session
+                ? whiteLabel
+                  ? "Your account"
+                  : "Your VroomLink account"
+                : whiteLabel
+                  ? "Sign in"
+                  : "Sign in to VroomLink"}
             </DialogTitle>
             <DialogDescription>
               {session

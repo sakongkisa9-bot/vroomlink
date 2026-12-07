@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { getRailwayAuth } from "@/integrations/railway-auth.server";
+import { getRailwayAuthForRequest } from "@/integrations/railway-auth.server";
 
 async function handleAuthRequest({ request }: { request: Request }) {
   const url = new URL(request.url);
@@ -10,7 +10,7 @@ async function handleAuthRequest({ request }: { request: Request }) {
     );
   }
 
-  return getRailwayAuth().handler(request);
+  return (await getRailwayAuthForRequest(request)).handler(request);
 }
 
 export const Route = createFileRoute("/api/auth/$")({

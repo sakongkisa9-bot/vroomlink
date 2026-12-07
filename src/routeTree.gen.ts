@@ -14,12 +14,17 @@ import { Route as BrokerRouteImport } from './routes/broker'
 import { Route as DealerRouteImport } from './routes/dealer'
 import { Route as DeveloperRouteImport } from './routes/developer'
 import { Route as ManagerRouteImport } from './routes/manager'
+import { Route as OwnerRouteImport } from './routes/owner'
+import { Route as SalesRouteImport } from './routes/sales'
 import { Route as SalespersonRouteImport } from './routes/salesperson'
+import { Route as ApiLogbooksRouteImport } from './routes/api.logbooks'
 import { Route as ApiVehicleImagesRouteImport } from './routes/api.vehicle-images'
+import { Route as ApiYardLogoRouteImport } from './routes/api.yard-logo'
 import { Route as CarsIdRouteImport } from './routes/cars.$id'
 import { Route as YSlugRouteImport } from './routes/y.$slug'
 import { Route as YardSlugRouteImport } from './routes/yard.$slug'
 import { Route as ApiAuthSplatRouteImport } from './routes/api.auth.$'
+import { Route as ApiLogbooksIdRouteImport } from './routes/api.logbooks.$id'
 import { Route as ApiVehicleImagesIdRouteImport } from './routes/api.vehicle-images.$id'
 import { Route as ApiWebhooksMpesaRouteImport } from './routes/api.webhooks.mpesa'
 import { Route as ApiWebhooksPaystackRouteImport } from './routes/api.webhooks.paystack'
@@ -27,6 +32,8 @@ import { Route as YSlugIndexRouteImport } from './routes/y.$slug.index'
 import { Route as YSlugRoleRouteImport } from './routes/y.$slug.$role'
 import { Route as ApiBillingMpesaStkpushRouteImport } from './routes/api.billing.mpesa.stkpush'
 import { Route as ApiBillingPaystackInitializeRouteImport } from './routes/api.billing.paystack.initialize'
+import { Route as ApiVehiclesIdLogbookRequestOtpRouteImport } from './routes/api.vehicles.$id.logbook.request-otp'
+import { Route as ApiVehiclesIdLogbookVerifyOtpRouteImport } from './routes/api.vehicles.$id.logbook.verify-otp'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -53,14 +60,34 @@ const ManagerRoute = ManagerRouteImport.update({
   path: '/manager',
   getParentRoute: () => rootRouteImport,
 } as any)
+const OwnerRoute = OwnerRouteImport.update({
+  id: '/owner',
+  path: '/owner',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SalesRoute = SalesRouteImport.update({
+  id: '/sales',
+  path: '/sales',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SalespersonRoute = SalespersonRouteImport.update({
   id: '/salesperson',
   path: '/salesperson',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiLogbooksRoute = ApiLogbooksRouteImport.update({
+  id: '/api/logbooks',
+  path: '/api/logbooks',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiVehicleImagesRoute = ApiVehicleImagesRouteImport.update({
   id: '/api/vehicle-images',
   path: '/api/vehicle-images',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiYardLogoRoute = ApiYardLogoRouteImport.update({
+  id: '/api/yard-logo',
+  path: '/api/yard-logo',
   getParentRoute: () => rootRouteImport,
 } as any)
 const CarsIdRoute = CarsIdRouteImport.update({
@@ -82,6 +109,11 @@ const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   id: '/api/auth/$',
   path: '/api/auth/$',
   getParentRoute: () => rootRouteImport,
+} as any)
+const ApiLogbooksIdRoute = ApiLogbooksIdRouteImport.update({
+  id: '/$id',
+  path: '/$id',
+  getParentRoute: () => ApiLogbooksRoute,
 } as any)
 const ApiVehicleImagesIdRoute = ApiVehicleImagesIdRouteImport.update({
   id: '/$id',
@@ -119,6 +151,18 @@ const ApiBillingPaystackInitializeRoute =
     path: '/api/billing/paystack/initialize',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiVehiclesIdLogbookRequestOtpRoute =
+  ApiVehiclesIdLogbookRequestOtpRouteImport.update({
+    id: '/api/vehicles/$id/logbook/request-otp',
+    path: '/api/vehicles/$id/logbook/request-otp',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiVehiclesIdLogbookVerifyOtpRoute =
+  ApiVehiclesIdLogbookVerifyOtpRouteImport.update({
+    id: '/api/vehicles/$id/logbook/verify-otp',
+    path: '/api/vehicles/$id/logbook/verify-otp',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -126,12 +170,17 @@ export interface FileRoutesByFullPath {
   '/dealer': typeof DealerRoute
   '/developer': typeof DeveloperRoute
   '/manager': typeof ManagerRoute
+  '/owner': typeof OwnerRoute
+  '/sales': typeof SalesRoute
   '/salesperson': typeof SalespersonRoute
+  '/api/logbooks': typeof ApiLogbooksRouteWithChildren
   '/api/vehicle-images': typeof ApiVehicleImagesRouteWithChildren
+  '/api/yard-logo': typeof ApiYardLogoRoute
   '/cars/$id': typeof CarsIdRoute
   '/y/$slug': typeof YSlugRouteWithChildren
   '/yard/$slug': typeof YardSlugRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/logbooks/$id': typeof ApiLogbooksIdRoute
   '/api/vehicle-images/$id': typeof ApiVehicleImagesIdRoute
   '/api/webhooks/mpesa': typeof ApiWebhooksMpesaRoute
   '/api/webhooks/paystack': typeof ApiWebhooksPaystackRoute
@@ -139,6 +188,8 @@ export interface FileRoutesByFullPath {
   '/y/$slug/': typeof YSlugIndexRoute
   '/api/billing/mpesa/stkpush': typeof ApiBillingMpesaStkpushRoute
   '/api/billing/paystack/initialize': typeof ApiBillingPaystackInitializeRoute
+  '/api/vehicles/$id/logbook/request-otp': typeof ApiVehiclesIdLogbookRequestOtpRoute
+  '/api/vehicles/$id/logbook/verify-otp': typeof ApiVehiclesIdLogbookVerifyOtpRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -146,11 +197,16 @@ export interface FileRoutesByTo {
   '/dealer': typeof DealerRoute
   '/developer': typeof DeveloperRoute
   '/manager': typeof ManagerRoute
+  '/owner': typeof OwnerRoute
+  '/sales': typeof SalesRoute
   '/salesperson': typeof SalespersonRoute
+  '/api/logbooks': typeof ApiLogbooksRouteWithChildren
   '/api/vehicle-images': typeof ApiVehicleImagesRouteWithChildren
+  '/api/yard-logo': typeof ApiYardLogoRoute
   '/cars/$id': typeof CarsIdRoute
   '/yard/$slug': typeof YardSlugRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/logbooks/$id': typeof ApiLogbooksIdRoute
   '/api/vehicle-images/$id': typeof ApiVehicleImagesIdRoute
   '/api/webhooks/mpesa': typeof ApiWebhooksMpesaRoute
   '/api/webhooks/paystack': typeof ApiWebhooksPaystackRoute
@@ -158,6 +214,8 @@ export interface FileRoutesByTo {
   '/y/$slug': typeof YSlugIndexRoute
   '/api/billing/mpesa/stkpush': typeof ApiBillingMpesaStkpushRoute
   '/api/billing/paystack/initialize': typeof ApiBillingPaystackInitializeRoute
+  '/api/vehicles/$id/logbook/request-otp': typeof ApiVehiclesIdLogbookRequestOtpRoute
+  '/api/vehicles/$id/logbook/verify-otp': typeof ApiVehiclesIdLogbookVerifyOtpRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -166,12 +224,17 @@ export interface FileRoutesById {
   '/dealer': typeof DealerRoute
   '/developer': typeof DeveloperRoute
   '/manager': typeof ManagerRoute
+  '/owner': typeof OwnerRoute
+  '/sales': typeof SalesRoute
   '/salesperson': typeof SalespersonRoute
+  '/api/logbooks': typeof ApiLogbooksRouteWithChildren
   '/api/vehicle-images': typeof ApiVehicleImagesRouteWithChildren
+  '/api/yard-logo': typeof ApiYardLogoRoute
   '/cars/$id': typeof CarsIdRoute
   '/y/$slug': typeof YSlugRouteWithChildren
   '/yard/$slug': typeof YardSlugRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/logbooks/$id': typeof ApiLogbooksIdRoute
   '/api/vehicle-images/$id': typeof ApiVehicleImagesIdRoute
   '/api/webhooks/mpesa': typeof ApiWebhooksMpesaRoute
   '/api/webhooks/paystack': typeof ApiWebhooksPaystackRoute
@@ -179,6 +242,8 @@ export interface FileRoutesById {
   '/y/$slug/': typeof YSlugIndexRoute
   '/api/billing/mpesa/stkpush': typeof ApiBillingMpesaStkpushRoute
   '/api/billing/paystack/initialize': typeof ApiBillingPaystackInitializeRoute
+  '/api/vehicles/$id/logbook/request-otp': typeof ApiVehiclesIdLogbookRequestOtpRoute
+  '/api/vehicles/$id/logbook/verify-otp': typeof ApiVehiclesIdLogbookVerifyOtpRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -188,12 +253,17 @@ export interface FileRouteTypes {
     | '/dealer'
     | '/developer'
     | '/manager'
+    | '/owner'
+    | '/sales'
     | '/salesperson'
+    | '/api/logbooks'
     | '/api/vehicle-images'
+    | '/api/yard-logo'
     | '/cars/$id'
     | '/y/$slug'
     | '/yard/$slug'
     | '/api/auth/$'
+    | '/api/logbooks/$id'
     | '/api/vehicle-images/$id'
     | '/api/webhooks/mpesa'
     | '/api/webhooks/paystack'
@@ -201,6 +271,8 @@ export interface FileRouteTypes {
     | '/y/$slug/'
     | '/api/billing/mpesa/stkpush'
     | '/api/billing/paystack/initialize'
+    | '/api/vehicles/$id/logbook/request-otp'
+    | '/api/vehicles/$id/logbook/verify-otp'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -208,11 +280,16 @@ export interface FileRouteTypes {
     | '/dealer'
     | '/developer'
     | '/manager'
+    | '/owner'
+    | '/sales'
     | '/salesperson'
+    | '/api/logbooks'
     | '/api/vehicle-images'
+    | '/api/yard-logo'
     | '/cars/$id'
     | '/yard/$slug'
     | '/api/auth/$'
+    | '/api/logbooks/$id'
     | '/api/vehicle-images/$id'
     | '/api/webhooks/mpesa'
     | '/api/webhooks/paystack'
@@ -220,6 +297,8 @@ export interface FileRouteTypes {
     | '/y/$slug'
     | '/api/billing/mpesa/stkpush'
     | '/api/billing/paystack/initialize'
+    | '/api/vehicles/$id/logbook/request-otp'
+    | '/api/vehicles/$id/logbook/verify-otp'
   id:
     | '__root__'
     | '/'
@@ -227,12 +306,17 @@ export interface FileRouteTypes {
     | '/dealer'
     | '/developer'
     | '/manager'
+    | '/owner'
+    | '/sales'
     | '/salesperson'
+    | '/api/logbooks'
     | '/api/vehicle-images'
+    | '/api/yard-logo'
     | '/cars/$id'
     | '/y/$slug'
     | '/yard/$slug'
     | '/api/auth/$'
+    | '/api/logbooks/$id'
     | '/api/vehicle-images/$id'
     | '/api/webhooks/mpesa'
     | '/api/webhooks/paystack'
@@ -240,6 +324,8 @@ export interface FileRouteTypes {
     | '/y/$slug/'
     | '/api/billing/mpesa/stkpush'
     | '/api/billing/paystack/initialize'
+    | '/api/vehicles/$id/logbook/request-otp'
+    | '/api/vehicles/$id/logbook/verify-otp'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -248,8 +334,12 @@ export interface RootRouteChildren {
   DealerRoute: typeof DealerRoute
   DeveloperRoute: typeof DeveloperRoute
   ManagerRoute: typeof ManagerRoute
+  OwnerRoute: typeof OwnerRoute
+  SalesRoute: typeof SalesRoute
   SalespersonRoute: typeof SalespersonRoute
+  ApiLogbooksRoute: typeof ApiLogbooksRouteWithChildren
   ApiVehicleImagesRoute: typeof ApiVehicleImagesRouteWithChildren
+  ApiYardLogoRoute: typeof ApiYardLogoRoute
   CarsIdRoute: typeof CarsIdRoute
   YSlugRoute: typeof YSlugRouteWithChildren
   YardSlugRoute: typeof YardSlugRoute
@@ -258,6 +348,8 @@ export interface RootRouteChildren {
   ApiWebhooksPaystackRoute: typeof ApiWebhooksPaystackRoute
   ApiBillingMpesaStkpushRoute: typeof ApiBillingMpesaStkpushRoute
   ApiBillingPaystackInitializeRoute: typeof ApiBillingPaystackInitializeRoute
+  ApiVehiclesIdLogbookRequestOtpRoute: typeof ApiVehiclesIdLogbookRequestOtpRoute
+  ApiVehiclesIdLogbookVerifyOtpRoute: typeof ApiVehiclesIdLogbookVerifyOtpRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -297,6 +389,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ManagerRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/owner': {
+      id: '/owner'
+      path: '/owner'
+      fullPath: '/owner'
+      preLoaderRoute: typeof OwnerRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/sales': {
+      id: '/sales'
+      path: '/sales'
+      fullPath: '/sales'
+      preLoaderRoute: typeof SalesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/salesperson': {
       id: '/salesperson'
       path: '/salesperson'
@@ -304,11 +410,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SalespersonRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/logbooks': {
+      id: '/api/logbooks'
+      path: '/api/logbooks'
+      fullPath: '/api/logbooks'
+      preLoaderRoute: typeof ApiLogbooksRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/vehicle-images': {
       id: '/api/vehicle-images'
       path: '/api/vehicle-images'
       fullPath: '/api/vehicle-images'
       preLoaderRoute: typeof ApiVehicleImagesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/yard-logo': {
+      id: '/api/yard-logo'
+      path: '/api/yard-logo'
+      fullPath: '/api/yard-logo'
+      preLoaderRoute: typeof ApiYardLogoRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/cars/$id': {
@@ -338,6 +458,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/api/auth/$'
       preLoaderRoute: typeof ApiAuthSplatRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/api/logbooks/$id': {
+      id: '/api/logbooks/$id'
+      path: '/$id'
+      fullPath: '/api/logbooks/$id'
+      preLoaderRoute: typeof ApiLogbooksIdRouteImport
+      parentRoute: typeof ApiLogbooksRoute
     }
     '/api/vehicle-images/$id': {
       id: '/api/vehicle-images/$id'
@@ -388,8 +515,34 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiBillingPaystackInitializeRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/vehicles/$id/logbook/request-otp': {
+      id: '/api/vehicles/$id/logbook/request-otp'
+      path: '/api/vehicles/$id/logbook/request-otp'
+      fullPath: '/api/vehicles/$id/logbook/request-otp'
+      preLoaderRoute: typeof ApiVehiclesIdLogbookRequestOtpRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/vehicles/$id/logbook/verify-otp': {
+      id: '/api/vehicles/$id/logbook/verify-otp'
+      path: '/api/vehicles/$id/logbook/verify-otp'
+      fullPath: '/api/vehicles/$id/logbook/verify-otp'
+      preLoaderRoute: typeof ApiVehiclesIdLogbookVerifyOtpRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
+
+interface ApiLogbooksRouteChildren {
+  ApiLogbooksIdRoute: typeof ApiLogbooksIdRoute
+}
+
+const ApiLogbooksRouteChildren: ApiLogbooksRouteChildren = {
+  ApiLogbooksIdRoute: ApiLogbooksIdRoute,
+}
+
+const ApiLogbooksRouteWithChildren = ApiLogbooksRoute._addFileChildren(
+  ApiLogbooksRouteChildren,
+)
 
 interface ApiVehicleImagesRouteChildren {
   ApiVehicleImagesIdRoute: typeof ApiVehicleImagesIdRoute
@@ -420,8 +573,12 @@ const rootRouteChildren: RootRouteChildren = {
   DealerRoute: DealerRoute,
   DeveloperRoute: DeveloperRoute,
   ManagerRoute: ManagerRoute,
+  OwnerRoute: OwnerRoute,
+  SalesRoute: SalesRoute,
   SalespersonRoute: SalespersonRoute,
+  ApiLogbooksRoute: ApiLogbooksRouteWithChildren,
   ApiVehicleImagesRoute: ApiVehicleImagesRouteWithChildren,
+  ApiYardLogoRoute: ApiYardLogoRoute,
   CarsIdRoute: CarsIdRoute,
   YSlugRoute: YSlugRouteWithChildren,
   YardSlugRoute: YardSlugRoute,
@@ -430,6 +587,8 @@ const rootRouteChildren: RootRouteChildren = {
   ApiWebhooksPaystackRoute: ApiWebhooksPaystackRoute,
   ApiBillingMpesaStkpushRoute: ApiBillingMpesaStkpushRoute,
   ApiBillingPaystackInitializeRoute: ApiBillingPaystackInitializeRoute,
+  ApiVehiclesIdLogbookRequestOtpRoute: ApiVehiclesIdLogbookRequestOtpRoute,
+  ApiVehiclesIdLogbookVerifyOtpRoute: ApiVehiclesIdLogbookVerifyOtpRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

@@ -12,6 +12,9 @@ export default defineConfig({
   },
   // Pre-bundle client deps so Vite never re-optimizes mid-session (which loads two React copies).
   vite: {
+    server: {
+      allowedHosts: true,
+    },
     optimizeDeps: {
       include: [
         "sonner",

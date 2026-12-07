@@ -1,1 +1,0 @@
-import{r as e}from"./useRouter-jReI_Skg.js";import{s as t}from"./index-C5nfLbpI.js";var n=e(),r=()=>(0,n.jsx)(t,{expectedRole:`YARD_MANAGER`});export{r as component};

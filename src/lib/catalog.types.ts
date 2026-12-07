@@ -3,6 +3,7 @@ export type PublicYard = {
   name: string;
   location: string;
   logo_url?: string | null;
+  brand_color?: string;
   vehicle_count: number;
   deposit_enabled?: boolean;
   deposit_amount_kes?: number | null;
@@ -10,6 +11,7 @@ export type PublicYard = {
   payment_number?: string | null;
   payment_account?: string | null;
   payment_account_name?: string | null;
+  whatsapp_phone?: string | null;
 };
 
 export type PublicVehicle = {
@@ -39,5 +41,7 @@ export type PublicVehicle = {
     location: string;
     slug: string;
     whatsapp_phone: string;
+    deposit_enabled?: boolean;
+    payment_number?: string | null;
   } | null;
 };

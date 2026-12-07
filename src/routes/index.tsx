@@ -26,11 +26,11 @@ import {
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { authClient } from "@/integrations/auth-client";
 import { BillingPlans } from "@/components/BillingPlans";
-import { resolveCustomDomainYard } from "@/lib/catalog.functions";
 import {
   changeTemporaryPassword,
   resolveAuthenticatedPortalAccess,
   submitPartnershipRequest,
+  submitYardRegistration,
 } from "@/lib/railway-admin.functions";
 
 type ApplicationTab = "yard" | "partner";
@@ -39,8 +39,8 @@ type YardAccess = Awaited<
 >["yards"][number];
 
 export const Route = createFileRoute("/")({
-  loader: async () => {
-    const yard = await resolveCustomDomainYard();
+  loader: async ({ context }) => {
+    const yard = context.customDomainYard;
     if (yard) throw redirect({ to: "/y/$slug", params: { slug: yard.slug } });
     return null;
   },
@@ -113,8 +113,10 @@ function VroomLinkLanding() {
   const [applicationMessage, setApplicationMessage] = useState("");
   const [accountMessage, setAccountMessage] = useState("");
   const formEmail = useRef<HTMLInputElement>(null);
+  const applicationForm = useRef<HTMLFormElement>(null);
   const lastResolvedUser = useRef("");
   const submitApplication = useServerFn(submitPartnershipRequest);
+  const submitYardApplication = useServerFn(submitYardRegistration);
   const resolveAccess = useServerFn(resolveAuthenticatedPortalAccess);
   const changePassword = useServerFn(changeTemporaryPassword);
 
@@ -127,21 +129,26 @@ function VroomLinkLanding() {
       setIsDeveloper(access.isDeveloper);
       setSignInOpen(false);
       if (access.yards.length > 0 || access.isDeveloper) {
-        setAccountMessage("");
         setApplicationMessage("");
-        return;
+        if (!access.applicationStatus) {
+          setAccountMessage("");
+          return;
+        }
       }
       const pending = access.applicationStatus === "pending";
       setEmail(session.user.email ?? "");
       setApplicationMessage("");
+      const statusMessage = pending
+        ? "Your application is under review. We'll reach out on WhatsApp shortly."
+        : access.applicationStatus === "approved"
+          ? "Your application has been approved. Our team will contact you shortly with next steps."
+          : access.applicationStatus === "rejected"
+            ? "Your previous application was not approved. You can contact us to discuss next steps."
+            : "No active yard account found for this email—apply below to register a yard or join as a partner.";
       setAccountMessage(
-        pending
-          ? "Your application is under review. We'll reach out on WhatsApp shortly."
-          : access.applicationStatus === "approved"
-            ? "Your application has been approved. Our team will contact you shortly with next steps."
-            : access.applicationStatus === "rejected"
-              ? "Your previous application was not approved. You can contact us to discuss next steps."
-              : "No active yard account found for this email—apply below to register a yard or join as a partner.",
+        access.applicationResponse
+          ? `${statusMessage}\n\nDeveloper response: ${access.applicationResponse}`
+          : statusMessage,
       );
       if (!pending && access.applicationStatus !== "approved") {
         setActiveTab("yard");
@@ -158,6 +165,36 @@ function VroomLinkLanding() {
       setAuthBusy(false);
     }
   }, [resolveAccess, session]);
+
+  useEffect(() => {
+    if (!session?.user.id) return;
+    const savedDraft = sessionStorage.getItem("yard-registration-draft");
+    if (!savedDraft) return;
+    let draft: unknown;
+    try {
+      draft = JSON.parse(savedDraft);
+    } catch (error) {
+      console.error("Could not restore the saved yard registration", error);
+      sessionStorage.removeItem("yard-registration-draft");
+      return;
+    }
+    if (typeof draft !== "object" || draft === null || Array.isArray(draft)) {
+      sessionStorage.removeItem("yard-registration-draft");
+      return;
+    }
+    for (const [name, value] of Object.entries(draft)) {
+      if (typeof value !== "string") continue;
+      const field = applicationForm.current?.elements.namedItem(name);
+      if (
+        field instanceof HTMLInputElement ||
+        field instanceof HTMLSelectElement ||
+        field instanceof HTMLTextAreaElement
+      ) {
+        field.value = value;
+      }
+    }
+    sessionStorage.removeItem("yard-registration-draft");
+  }, [session?.user.id]);
 
   useEffect(() => {
     const userId = session?.user.id;
@@ -281,11 +318,29 @@ function VroomLinkLanding() {
           ? "yard_registration"
           : String(form.get("partnershipType"));
       if (requestType === "yard_registration") {
-        await submitApplication({
+        if (!session || session.user.mustChangePassword) {
+          if (!session) setEmail(String(form.get("email")));
+          sessionStorage.setItem(
+            "yard-registration-draft",
+            JSON.stringify({
+              yardName: String(form.get("yardName")),
+              location: String(form.get("location")),
+              fullName: String(form.get("fullName")),
+              phone: String(form.get("phone")),
+              preferredTier: String(form.get("preferredTier")),
+            }),
+          );
+          setSignInOpen(true);
+          setAccountMessage(
+            session
+              ? "Update your temporary password before submitting your yard registration."
+              : "Sign in with Google before submitting. Your application will be linked to that account so you can check its progress later.",
+          );
+          return;
+        }
+        await submitYardApplication({
           data: {
-            requestType,
             fullName: String(form.get("fullName")),
-            email: String(form.get("email")),
             phone: String(form.get("phone")),
             yardName: String(form.get("yardName")),
             location: String(form.get("location")),
@@ -307,6 +362,7 @@ function VroomLinkLanding() {
           },
         });
       }
+      sessionStorage.removeItem("yard-registration-draft");
       formElement.reset();
       setApplicationMessage(
         "Thanks for applying. Your request is saved, and our team will be in touch shortly.",
@@ -688,7 +744,7 @@ function VroomLinkLanding() {
               {accountMessage && (
                 <p
                   role="status"
-                  className="mt-5 rounded-xl border border-teal-200 bg-teal-50 p-4 text-sm leading-6 text-teal-900"
+                  className="mt-5 whitespace-pre-line rounded-xl border border-teal-200 bg-teal-50 p-4 text-sm leading-6 text-teal-900"
                 >
                   {accountMessage}
                 </p>
@@ -703,6 +759,7 @@ function VroomLinkLanding() {
                 </div>
               ) : (
                 <form
+                  ref={applicationForm}
                   onSubmit={submitForm}
                   className="mt-6 grid gap-4 sm:grid-cols-2"
                 >
@@ -765,7 +822,8 @@ function VroomLinkLanding() {
                           maxLength={254}
                           className={inputClass}
                           autoComplete="email"
-                          value={email}
+                          value={session?.user.email ?? email}
+                          readOnly={Boolean(session)}
                           onChange={(event) => setEmail(event.target.value)}
                           placeholder="you@youryard.co.ke"
                         />
@@ -906,7 +964,7 @@ function VroomLinkLanding() {
             <DialogDescription>
               {session
                 ? "Manage your signed-in account and continue to your portal."
-                : "Continue with Google or use the email and password provided for your yard account."}
+                : "Sign in with Google to submit a yard registration. New applicants can create an account with Google."}
             </DialogDescription>
           </DialogHeader>
           {session?.user.mustChangePassword ? (

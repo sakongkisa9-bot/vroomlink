@@ -15,6 +15,7 @@ const checkoutSchema = z.object({
   planTier,
   provider: z.enum(["mpesa", "paystack"]),
   phone: z.string().trim().min(7).max(24).optional(),
+  billingEmail: z.string().trim().optional(),
 });
 const scheduleSchema = z.object({ planTier });
 
@@ -55,6 +56,9 @@ async function getOwner(transaction: TransactionSql, userId: string) {
         (d.subscription_status in ('trial', 'active')
           and coalesce(d.current_period_end, d.subscription_expires_at) > now())
         or d.subscription_status in ('past_due', 'suspended')
+        or (d.subscription_status in ('trial', 'active')
+          and (coalesce(d.current_period_end, d.subscription_expires_at) is null
+            or coalesce(d.current_period_end, d.subscription_expires_at) <= now()))
       )
     order by w.created_at asc limit 1
   `;
@@ -205,6 +209,7 @@ export const startBillingCheckout = createServerFn({ method: "POST" })
         planTier: data.planTier,
         provider: data.provider,
         ...(data.phone ? { phone: data.phone } : {}),
+        ...(data.billingEmail ? { billingEmail: data.billingEmail } : {}),
       },
       actor(context),
     );

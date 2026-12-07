@@ -9,8 +9,8 @@ import {
 } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
+import { Download, Eye } from "lucide-react";
 import { SiteHeader } from "@/components/SiteHeader";
-import { PromoVideoReelButton } from "@/components/PromoVideoReelButton";
 import { MetricCard, PortalShell } from "@/components/PortalShell";
 import { SubscriptionExpiredScreen } from "@/components/SubscriptionExpiredScreen";
 import { formatKsh } from "@/lib/format";
@@ -20,6 +20,13 @@ import {
   submitBrokerLead,
 } from "@/lib/railway-admin.functions";
 import { buildReferralUrl, buildWhatsAppPitch } from "@/lib/broker-share";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   BROKER_LEAD_STATUS_LABEL,
   BROKER_LEAD_STATUS_STYLE,
@@ -51,6 +58,13 @@ export function BrokerDashboard({ initialYardId }: { initialYardId?: string }) {
   const [dismissedAlert, setDismissedAlert] = useState(false);
   const leadStatusesRef = useRef<Record<string, string>>({});
   const autoLoadedYardId = useRef<string | null>(null);
+  const referralActivityRef = useRef<{
+    yardId: string;
+    ids: Set<string>;
+  } | null>(null);
+  const [photosVehicle, setPhotosVehicle] = useState<
+    NonNullable<typeof dashboard>["cars"][number] | null
+  >(null);
 
   const refreshDashboard = useCallback(
     async (showToast = true) => {
@@ -170,6 +184,34 @@ export function BrokerDashboard({ initialYardId }: { initialYardId?: string }) {
     }
   }
 
+  async function downloadVehiclePhoto(imageUrl: string, index: number) {
+    const response = await fetch(imageUrl);
+    if (!response.ok) throw new Error("Could not download this vehicle photo.");
+    const blob = await response.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = objectUrl;
+    link.download = `vehicle-photo-${index + 1}.${blob.type.split("/")[1] || "jpg"}`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+  }
+
+  async function downloadAllVehiclePhotos(images: string[]) {
+    try {
+      await Promise.all(
+        images.map((image, index) => downloadVehiclePhoto(image, index)),
+      );
+      toast.success(`${images.length} vehicle photos downloaded.`);
+    } catch (error) {
+      console.error("Could not download all vehicle photos", error);
+      toast.error(
+        error instanceof Error ? error.message : "Could not download photos.",
+      );
+    }
+  }
+
   useEffect(() => {
     if (!dashboard) return;
     const nextStatuses = Object.fromEntries(
@@ -185,6 +227,34 @@ export function BrokerDashboard({ initialYardId }: { initialYardId?: string }) {
     }
     leadStatusesRef.current = nextStatuses;
   }, [dashboard]);
+
+  useEffect(() => {
+    if (!dashboard) return;
+    const currentIds = new Set(
+      dashboard.referralActivity.map((activity) => activity.id),
+    );
+    if (referralActivityRef.current?.yardId === dashboard.dealerId) {
+      for (const activity of dashboard.referralActivity) {
+        if (!referralActivityRef.current.ids.has(activity.id)) {
+          toast.info(
+            `New referral ${activity.activity_type} from your link${activity.brand ? `: ${activity.year} ${activity.brand} ${activity.model}` : ""}.`,
+          );
+        }
+      }
+    }
+    referralActivityRef.current = {
+      yardId: dashboard.dealerId,
+      ids: currentIds,
+    };
+  }, [dashboard]);
+
+  useEffect(() => {
+    if (!dashboard) return;
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === "visible") void refreshDashboard(false);
+    }, 30000);
+    return () => window.clearInterval(interval);
+  }, [dashboard, refreshDashboard]);
 
   const makes = useMemo(
     () => [
@@ -269,7 +339,7 @@ export function BrokerDashboard({ initialYardId }: { initialYardId?: string }) {
       <SubscriptionExpiredScreen
         owner={false}
         yardName={lockedYardName}
-        yardSlug={lockedYardSlug ?? undefined}
+        {...(lockedYardSlug ? { yardSlug: lockedYardSlug } : {})}
       />
     );
   }
@@ -391,6 +461,11 @@ export function BrokerDashboard({ initialYardId }: { initialYardId?: string }) {
           value={String(dashboard.activeLeadCount)}
           detail="Your new and contacted customer leads"
         />
+        <MetricCard
+          label="Referral Activity"
+          value={String(dashboard.referralActivityCount)}
+          detail="Recent visits and inquiries from your links"
+        />
       </section>
 
       <section className="vroom-card mt-8 p-5">
@@ -456,6 +531,7 @@ export function BrokerDashboard({ initialYardId }: { initialYardId?: string }) {
                 <th className="px-3 py-3 font-semibold">Retail listing</th>
                 <th className="px-3 py-3 font-semibold">Wholesale cost</th>
                 <th className="px-3 py-3 font-semibold">Commission rate</th>
+                <th className="px-3 py-3 font-semibold">Photos</th>
                 <th className="px-3 py-3 font-semibold">Referral</th>
               </tr>
             </thead>
@@ -475,8 +551,21 @@ export function BrokerDashboard({ initialYardId }: { initialYardId?: string }) {
                     className={sold ? "bg-muted/40 text-muted-foreground" : ""}
                   >
                     <td className="px-3 py-4 font-medium">
-                      <div>
-                        {vehicle.year} {vehicle.brand} {vehicle.model}
+                      <div className="flex items-center gap-3">
+                        {vehicle.images[0] ? (
+                          <img
+                            src={vehicle.images[0]}
+                            alt={`${vehicle.year} ${vehicle.brand} ${vehicle.model}`}
+                            className="h-14 w-20 shrink-0 rounded-md object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-14 w-20 shrink-0 items-center justify-center rounded-md bg-muted text-[10px] text-muted-foreground">
+                            No photo
+                          </div>
+                        )}
+                        <div>
+                          {vehicle.year} {vehicle.brand} {vehicle.model}
+                        </div>
                       </div>
                       <span
                         className={`mt-1 inline-flex rounded-full px-2 py-0.5 text-xs font-semibold ${
@@ -506,6 +595,17 @@ export function BrokerDashboard({ initialYardId }: { initialYardId?: string }) {
                       {Number(vehicle.broker_commission_rate_percent)}%
                     </td>
                     <td className="px-3 py-4">
+                      <button
+                        type="button"
+                        disabled={!vehicle.images.length}
+                        onClick={() => setPhotosVehicle(vehicle)}
+                        className="inline-flex items-center gap-2 whitespace-nowrap rounded-lg border px-3 py-2 text-xs font-semibold transition hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <Eye className="h-4 w-4" />
+                        View &amp; Download Photos
+                      </button>
+                    </td>
+                    <td className="px-3 py-4">
                       <div className="flex flex-nowrap gap-2">
                         <button
                           type="button"
@@ -524,19 +624,6 @@ export function BrokerDashboard({ initialYardId }: { initialYardId?: string }) {
                           Copy WhatsApp Pitch
                         </button>
                       </div>
-                      <div className="mt-2">
-                        <PromoVideoReelButton
-                          vehicle={{
-                            year: vehicle.year,
-                            make: vehicle.brand,
-                            model: vehicle.model,
-                            priceKsh: Number(vehicle.selling_price),
-                            images: vehicle.images,
-                          }}
-                          yardName={dashboard.yardName}
-                          allowed={dashboard.allowAutoVideoReel}
-                        />
-                      </div>
                     </td>
                   </tr>
                 );
@@ -544,7 +631,7 @@ export function BrokerDashboard({ initialYardId }: { initialYardId?: string }) {
               {filteredCars.length === 0 && (
                 <tr>
                   <td
-                    colSpan={5}
+                    colSpan={6}
                     className="px-3 py-8 text-center text-muted-foreground"
                   >
                     No active vehicles with broker terms are available in your
@@ -626,7 +713,9 @@ export function BrokerDashboard({ initialYardId }: { initialYardId?: string }) {
         </form>
 
         <section className="rounded-2xl border bg-card p-5 shadow-sm">
-          <h2 className="text-xl font-semibold">My customer leads</h2>
+          <h2 className="text-xl font-semibold">
+            My Customer Leads &amp; Referral Activity
+          </h2>
           <div className="mt-4 space-y-3">
             {dashboard?.leads.map((lead) => (
               <article key={lead.id} className="rounded-xl border p-3">
@@ -654,6 +743,48 @@ export function BrokerDashboard({ initialYardId }: { initialYardId?: string }) {
                 You have not submitted any customer leads yet.
               </p>
             )}
+          </div>
+          <div className="mt-6 border-t pt-4">
+            <h3 className="font-semibold">
+              Referral activity ({dashboard?.referralActivityCount ?? 0})
+            </h3>
+            <div className="mt-3 space-y-2">
+              {dashboard?.referralActivity.map((activity) => (
+                <article
+                  key={activity.id}
+                  className="rounded-lg border bg-background p-3 text-sm"
+                >
+                  <p className="font-medium">
+                    {activity.activity_type === "visit"
+                      ? "Showroom visit"
+                      : activity.activity_type === "viewing"
+                        ? "Viewing request"
+                        : activity.activity_type === "deposit"
+                          ? "Deposit confirmation"
+                          : "WhatsApp chat"}
+                    {activity.brand
+                      ? ` · ${activity.year} ${activity.brand} ${activity.model}`
+                      : ""}
+                  </p>
+                  {activity.customer_name && (
+                    <p className="mt-1 text-muted-foreground">
+                      {activity.customer_name}
+                      {activity.customer_phone
+                        ? ` · ${activity.customer_phone}`
+                        : ""}
+                    </p>
+                  )}
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {new Date(activity.created_at).toLocaleString("en-KE")}
+                  </p>
+                </article>
+              ))}
+              {dashboard?.referralActivity.length === 0 && (
+                <p className="py-4 text-sm text-muted-foreground">
+                  No one has used your referral links yet.
+                </p>
+              )}
+            </div>
           </div>
         </section>
       </div>
@@ -721,6 +852,70 @@ export function BrokerDashboard({ initialYardId }: { initialYardId?: string }) {
           </table>
         </div>
       </section>
+      <Dialog
+        open={photosVehicle !== null}
+        onOpenChange={(open) => !open && setPhotosVehicle(null)}
+      >
+        <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>
+              {photosVehicle
+                ? `${photosVehicle.year} ${photosVehicle.brand} ${photosVehicle.model} photos`
+                : "Vehicle photos"}
+            </DialogTitle>
+            <DialogDescription>
+              View the uploaded photos or download them individually or all at
+              once.
+            </DialogDescription>
+          </DialogHeader>
+          {photosVehicle && (
+            <>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {photosVehicle.images.map((image, index) => (
+                  <figure key={`${image}-${index}`} className="space-y-2">
+                    <img
+                      src={image}
+                      alt={`${photosVehicle.year} ${photosVehicle.brand} ${photosVehicle.model} photo ${index + 1}`}
+                      className="aspect-[4/3] w-full rounded-lg bg-muted object-cover"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void downloadVehiclePhoto(image, index).catch(
+                          (error: unknown) => {
+                            console.error(
+                              "Could not download vehicle photo",
+                              error,
+                            );
+                            toast.error(
+                              error instanceof Error
+                                ? error.message
+                                : "Could not download photo.",
+                            );
+                          },
+                        )
+                      }
+                      className="inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold hover:bg-accent"
+                    >
+                      <Download className="h-4 w-4" /> Download photo{" "}
+                      {index + 1}
+                    </button>
+                  </figure>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  void downloadAllVehiclePhotos(photosVehicle.images)
+                }
+                className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground"
+              >
+                <Download className="h-4 w-4" /> Download all photos
+              </button>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
     </PortalShell>
   );
 }

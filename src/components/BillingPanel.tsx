@@ -57,7 +57,12 @@ export function BillingPanel({
   const [selectedTier, setSelectedTier] = useState<PlanTier | null>(null);
   const [method, setMethod] = useState<PaymentMethod>("mpesa");
   const [phone, setPhone] = useState("");
+  const [sandboxPayment, setSandboxPayment] = useState<{
+    checkoutRequestId: string;
+    amountKsh: number;
+  } | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [simulating, setSimulating] = useState(false);
 
   async function refresh() {
     setLoading(true);
@@ -79,7 +84,9 @@ export function BillingPanel({
     setLoading(true);
     void loadBilling()
       .then((result) => {
-        if (active) setDashboard(result);
+        if (active) {
+          setDashboard(result);
+        }
       })
       .catch((error: unknown) => {
         if (active)
@@ -172,16 +179,19 @@ export function BillingPanel({
       }
       return;
     }
+    setMethod("mpesa");
     setSelectedTier(tier);
   }
 
   async function submitCheckout() {
     if (!selectedTier) return;
+    if (method === "paystack") return;
     if (method === "mpesa" && !phone) {
       toast.error("Enter the M-Pesa phone number for the STK prompt.");
       return;
     }
     setSubmitting(true);
+    setSandboxPayment(null);
     try {
       const result = await beginCheckout({
         data: {
@@ -195,14 +205,70 @@ export function BillingPanel({
         return;
       }
       toast.success(result.message);
-      setSelectedTier(null);
       setPhone("");
+      if (result.sandboxSimulationEnabled) {
+        setSandboxPayment({
+          checkoutRequestId: result.checkoutRequestId,
+          amountKsh: result.amountKsh,
+        });
+      } else {
+        setSelectedTier(null);
+      }
     } catch (error) {
       toast.error(
         error instanceof Error ? error.message : "Could not start checkout.",
       );
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function simulateSandboxPayment() {
+    if (!sandboxPayment || simulating) return;
+    setSimulating(true);
+    try {
+      const response = await fetch("/api/webhooks/mpesa", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-vroomlink-sandbox-simulation": "1",
+        },
+        body: JSON.stringify({
+          Body: {
+            stkCallback: {
+              CheckoutRequestID: sandboxPayment.checkoutRequestId,
+              ResultCode: 0,
+              ResultDesc: "The service request is processed successfully.",
+              CallbackMetadata: {
+                Item: [
+                  { Name: "Amount", Value: sandboxPayment.amountKsh },
+                  { Name: "MpesaReceiptNumber", Value: `SBX${Date.now()}` },
+                  {
+                    Name: "TransactionDate",
+                    Value: Number(
+                      new Date().toISOString().replace(/\D/g, "").slice(0, 14),
+                    ),
+                  },
+                ],
+              },
+            },
+          },
+        }),
+      });
+      if (!response.ok)
+        throw new Error(
+          "The sandbox payment simulation could not be processed.",
+        );
+      toast.success("Sandbox payment confirmed. Your yard is being unlocked.");
+      window.location.assign("/dealer");
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Could not simulate the sandbox payment.",
+      );
+    } finally {
+      setSimulating(false);
     }
   }
 
@@ -265,19 +331,20 @@ export function BillingPanel({
       {paymentOnly ? (
         <div className="space-y-3">
           <p>
-            Renew the <strong>{currentPlan?.name}</strong> plan to restore
-            workspace access.
+            Renew your current plan or choose another tier to restore workspace
+            access.
           </p>
-          <p className="text-sm">
-            KSh {currentPlan?.monthlyKsh.toLocaleString("en-KE")} per month
+          <p className="text-sm text-slate-600">
+            Select one of the active plans below. Growth includes up to 35
+            active vehicles; Pro Yard and Enterprise include unlimited stock.
           </p>
-          <button
-            type="button"
-            onClick={() => setSelectedTier(dashboard.plan_tier)}
-            className="h-11 bg-teal-700 px-5 font-bold text-white hover:bg-teal-800"
-          >
-            Pay now
-          </button>
+          <BillingPlans
+            currentTier={dashboard.plan_tier}
+            onSelect={(tier) => {
+              setMethod("mpesa");
+              setSelectedTier(tier);
+            }}
+          />
         </div>
       ) : (
         <>
@@ -479,7 +546,12 @@ export function BillingPanel({
 
       <Dialog
         open={selectedTier !== null}
-        onOpenChange={(open) => !open && setSelectedTier(null)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setSelectedTier(null);
+            setSandboxPayment(null);
+          }
+        }}
       >
         <DialogContent>
           <DialogHeader>
@@ -500,7 +572,7 @@ export function BillingPanel({
               >
                 <TabsList className="grid w-full grid-cols-2">
                   <TabsTrigger value="mpesa">M-Pesa</TabsTrigger>
-                  <TabsTrigger value="paystack">Card auto-renew</TabsTrigger>
+                  <TabsTrigger value="paystack">Card (Paystack)</TabsTrigger>
                 </TabsList>
                 <TabsContent value="mpesa" className="space-y-3 pt-3">
                   <label className="block space-y-1 text-sm font-semibold">
@@ -524,14 +596,37 @@ export function BillingPanel({
                   value="paystack"
                   className="pt-3 text-sm text-slate-600"
                 >
-                  Pay securely by card. Monthly renewal will use the selected
-                  Paystack plan.
+                  <p
+                    role="status"
+                    className="inline-flex max-w-full rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-medium leading-5 text-amber-900"
+                  >
+                    Card Auto-Renew — Activating Soon (Use M-Pesa Paybill for
+                    instant activation)
+                  </p>
                 </TabsContent>
               </Tabs>
+              {sandboxPayment && (
+                <div className="space-y-3 border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+                  <p>
+                    STK push sent. Confirm it on your phone, or use the sandbox
+                    test action below.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={simulating}
+                    onClick={() => void simulateSandboxPayment()}
+                    className="min-h-10 w-full border border-amber-700 px-3 font-bold hover:bg-amber-100 disabled:opacity-50"
+                  >
+                    {simulating
+                      ? "Confirming test payment…"
+                      : "Simulate Sandbox M-Pesa Payment (Test)"}
+                  </button>
+                </div>
+              )}
               <div className="border-t border-slate-200 pt-4">
                 <button
                   type="button"
-                  disabled={submitting}
+                  disabled={submitting || method === "paystack"}
                   onClick={() => void submitCheckout()}
                   className="h-11 w-full bg-teal-700 px-4 font-bold text-white hover:bg-teal-800 disabled:opacity-50"
                 >
@@ -539,7 +634,7 @@ export function BillingPanel({
                     ? "Starting checkout…"
                     : method === "mpesa"
                       ? "Send M-Pesa prompt"
-                      : "Continue to Paystack"}
+                      : "Card auto-renew activating soon"}
                 </button>
               </div>
             </div>

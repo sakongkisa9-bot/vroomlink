@@ -235,42 +235,18 @@ var Download = createLucideIcon("download", [
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
-var Film = createLucideIcon("film", [
-	["rect", {
-		width: "18",
-		height: "18",
-		x: "3",
-		y: "3",
-		rx: "2",
-		key: "afitv7"
+var ExternalLink = createLucideIcon("external-link", [
+	["path", {
+		d: "M15 3h6v6",
+		key: "1q9fwt"
 	}],
 	["path", {
-		d: "M7 3v18",
-		key: "bbkbws"
+		d: "M10 14 21 3",
+		key: "gplh6r"
 	}],
 	["path", {
-		d: "M3 7.5h4",
-		key: "zfgn84"
-	}],
-	["path", {
-		d: "M3 12h18",
-		key: "1i2n21"
-	}],
-	["path", {
-		d: "M3 16.5h4",
-		key: "1230mu"
-	}],
-	["path", {
-		d: "M17 3v18",
-		key: "in4fa5"
-	}],
-	["path", {
-		d: "M17 7.5h4",
-		key: "myr1c1"
-	}],
-	["path", {
-		d: "M17 16.5h4",
-		key: "go4c1d"
+		d: "M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6",
+		key: "a6xqqp"
 	}]
 ]);
 /**
@@ -279,24 +255,37 @@ var Film = createLucideIcon("film", [
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
-var LockKeyhole = createLucideIcon("lock-keyhole", [
-	["circle", {
-		cx: "12",
-		cy: "16",
-		r: "1",
-		key: "1au0dj"
-	}],
-	["rect", {
-		x: "3",
-		y: "10",
-		width: "18",
-		height: "12",
-		rx: "2",
-		key: "6s8ecr"
+var Eye = createLucideIcon("eye", [["path", {
+	d: "M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0",
+	key: "1nclc0"
+}], ["circle", {
+	cx: "12",
+	cy: "12",
+	r: "3",
+	key: "1v7zrd"
+}]]);
+/**
+* @license lucide-react v0.575.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var Maximize2 = createLucideIcon("maximize-2", [
+	["path", {
+		d: "M15 3h6v6",
+		key: "1q9fwt"
 	}],
 	["path", {
-		d: "M7 10V7a5 5 0 0 1 10 0v3",
-		key: "1pqi11"
+		d: "m21 3-7 7",
+		key: "1l2asr"
+	}],
+	["path", {
+		d: "m3 21 7-7",
+		key: "tjx5ai"
+	}],
+	["path", {
+		d: "M9 21H3v-6",
+		key: "wtvkvv"
 	}]
 ]);
 /**
@@ -308,6 +297,16 @@ var LockKeyhole = createLucideIcon("lock-keyhole", [
 var MessageCircle = createLucideIcon("message-circle", [["path", {
 	d: "M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719",
 	key: "1sd12s"
+}]]);
+/**
+* @license lucide-react v0.575.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var Play = createLucideIcon("play", [["path", {
+	d: "M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z",
+	key: "10ikf1"
 }]]);
 /**
 * @license lucide-react v0.575.0 - ISC
@@ -475,4 +474,4 @@ var X = createLucideIcon("x", [["path", {
 	key: "d8bk6v"
 }]]);
 //#endregion
-export { ArrowLeft as _, QrCode as a, LockKeyhole as c, Copy as d, ChevronRight as f, ArrowRight as g, ArrowUp as h, Search as i, Film as l, Check as m, Truck as n, Printer as o, ChevronLeft as p, ShieldCheck as r, MessageCircle as s, X as t, Download as u, ArrowDown as v };
+export { ArrowUp as _, QrCode as a, ArrowDown as b, MessageCircle as c, ExternalLink as d, Download as f, Check as g, ChevronLeft as h, Search as i, Maximize2 as l, ChevronRight as m, Truck as n, Printer as o, Copy as p, ShieldCheck as r, Play as s, X as t, Eye as u, ArrowRight as v, ArrowLeft as y };

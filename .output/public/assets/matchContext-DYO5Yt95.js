@@ -1,0 +1,1 @@
+import{i as e,o as t}from"./useRouter-jReI_Skg.js";var n=t(e(),1),r=n.createContext(void 0),i=n.createContext(void 0);export{r as n,i as t};

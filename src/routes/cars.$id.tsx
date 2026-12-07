@@ -14,7 +14,7 @@ import {
   createBookingDeposit,
   getPublicVehicle,
 } from "@/lib/catalog.functions";
-import { formatKsh } from "@/lib/format";
+import { formatKsh, formatKenyaWhatsAppNumber } from "@/lib/format";
 import { SiteHeader } from "@/components/SiteHeader";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
@@ -99,7 +99,10 @@ function CarDetails() {
   const waText = encodeURIComponent(
     `Hi, I'm interested in the ${title} (${formatKsh(v.price_ksh)}) on VroomLink.${ref ? ` Ref: ${ref}` : ""}`,
   );
-  const waPhone = v.yard?.whatsapp_phone ?? "254700000000";
+  const waPhone = formatKenyaWhatsAppNumber(v.yard?.whatsapp_phone);
+  const canAcceptDeposit = Boolean(
+    v.yard?.deposit_enabled && v.yard.payment_number?.trim(),
+  );
 
   const specs: [string, string][] = [
     ["Year", String(v.year)],
@@ -207,21 +210,40 @@ function CarDetails() {
               </p>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
-              <a
-                href={`https://wa.me/${waPhone}?text=${waText}`}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-whatsapp font-semibold text-whatsapp-foreground transition hover:opacity-90"
-              >
-                <MessageCircle className="h-5 w-5" /> WhatsApp Agent
-              </a>
-              <Button
-                size="lg"
-                className="h-12 rounded-xl font-semibold"
-                onClick={() => setOpen(true)}
-              >
-                Pay Booking Deposit
-              </Button>
+              {waPhone ? (
+                <a
+                  href={`https://wa.me/${waPhone}?text=${waText}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-whatsapp font-semibold text-whatsapp-foreground transition hover:opacity-90"
+                >
+                  <MessageCircle className="h-5 w-5" /> WhatsApp Agent
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  disabled
+                  title="WhatsApp number not configured yet"
+                  className="inline-flex h-12 cursor-not-allowed items-center justify-center gap-2 rounded-xl bg-whatsapp font-semibold text-whatsapp-foreground opacity-50"
+                >
+                  <MessageCircle className="h-5 w-5" /> WhatsApp Agent
+                </button>
+              )}
+              {canAcceptDeposit ? (
+                <Button
+                  size="lg"
+                  className="h-12 rounded-xl font-semibold"
+                  onClick={() => setOpen(true)}
+                >
+                  Pay Booking Deposit
+                </Button>
+              ) : (
+                <p className="flex items-center text-xs text-muted-foreground">
+                  Direct M-Pesa deposit details have not been configured by this
+                  yard yet. Please tap &ldquo;Chat on WhatsApp&rdquo; to arrange
+                  a reservation with the team.
+                </p>
+              )}
             </div>
             <p className="flex items-center gap-2 text-xs text-muted-foreground">
               <ShieldCheck className="h-4 w-4" /> Booking deposit of{" "}

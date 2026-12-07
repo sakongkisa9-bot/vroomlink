@@ -39,6 +39,35 @@ Run `npm run dev:local -- --reset` to wipe the local database and start fresh.
 It never reads or writes the Railway `DATABASE_URL`, so you can deploy to
 Railway afterwards by pushing as usual and setting the production variables.
 
+### Test local builds from other devices
+
+Copy `.env.example` to `.env.local` and put **test/sandbox** provider credentials
+there. `.env.local` is git-ignored and loaded by `npm run dev:local`. Do not put
+Railway's production `DATABASE_URL` in this file: the local runner creates and
+uses its own PostgreSQL database on port `54329`, regardless of any configured
+database URL. The existing `.env` is used by database migration commands, not
+by `dev:local`.
+
+To share the local app over a temporary Cloudflare HTTPS URL:
+
+1. Install `cloudflared` (on Windows, `winget install --id Cloudflare.cloudflared`).
+2. In one terminal run `npm run dev:tunnel`. Copy the `https://...trycloudflare.com`
+   URL it prints; leave the tunnel running.
+3. Set `BETTER_AUTH_URL` to that URL in `.env.local`, and set
+   `MPESA_CALLBACK_URL` to `<that URL>/api/webhooks/mpesa`.
+4. In Google Cloud, add the URL as an authorized origin and
+   `<that URL>/api/auth/callback/google` as an authorized redirect URI. In
+   Paystack's test dashboard, configure `<that URL>/api/webhooks/paystack` as
+   the webhook URL. Quick Tunnel URLs change each time, so update these settings
+   when the URL changes.
+5. In another terminal run `npm run dev:local`, then open the tunnel URL from
+   your devices.
+
+Use Google OAuth credentials configured for that URL, Daraja sandbox
+credentials (`MPESA_ENVIRONMENT=sandbox`), and Paystack test-mode credentials
+and plan codes. Do not use live payment credentials for local testing.
+`RESEND_API_KEY` is optional; without it, email delivery is skipped.
+
 ## Built with
 
 - TanStack Start
@@ -116,6 +145,10 @@ npm run db:migrate -- 0020_subscription_workspace_lock.sql
 npm run db:migrate -- 0021_remove_starter_plan.sql
 npm run db:migrate -- 0022_yard_customer_deposits.sql
 npm run db:migrate -- 0023_vehicle_video_urls.sql
+npm run db:migrate -- 0024_partnership_request_responses.sql
+npm run db:migrate -- 0025_vehicle_logbooks.sql
+npm run db:migrate -- 0026_broker_workflows_and_contact_settings.sql
+npm run db:migrate -- 0027_white_label_branding.sql
 npm run db:migrate -- 0019_public_showroom_inquiries.sql
 npm run db:migrate -- 0018_billing_subscriptions.sql
 ```
@@ -190,3 +223,17 @@ subscription status toggle and enforces locked workspaces in both application
 authorization and row-level security. Inactive subscriptions show staff an
 expired notice; owners retain billing-only access to renew their selected plan.
 Successful payment callbacks reactivate the subscription automatically.
+
+### Enterprise custom domains
+
+After applying migration
+[`0027_white_label_branding.sql`](./railway/migrations/0027_white_label_branding.sql),
+an Enterprise yard owner can configure a custom domain and white-label logo
+and color in Yard Settings. Route the verified domain to this application with
+TLS enabled. Requests for verified Enterprise domains open the yard showroom
+at `/` and provide owner, manager, sales, and broker workspaces on the same
+host.
+
+For Google sign-in on a custom domain, add
+`https://<custom-domain>/api/auth/callback/google` to the Google OAuth
+client's authorized redirect URIs. Email sign-in stays on the current domain.

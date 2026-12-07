@@ -30,7 +30,7 @@ function StatusPill({ status }: { status: Deal["status"] }) {
   );
 }
 
-/** Deals submitted by salespeople, waiting for an owner or manager to verify and finalize. */
+/** Broker leads and salesperson deals awaiting an owner or manager decision. */
 export function DealsQueue({
   deals,
   onChanged,
@@ -42,6 +42,8 @@ export function DealsQueue({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [rejecting, setRejecting] = useState<Deal | null>(null);
   const [reason, setReason] = useState("");
+  const [completingLead, setCompletingLead] = useState<Deal | null>(null);
+  const [completionPrice, setCompletionPrice] = useState("");
   const open = deals.filter((deal) => isOpenDeal(deal.status));
   const decided = deals.filter((deal) => !isOpenDeal(deal.status)).slice(0, 15);
 
@@ -49,11 +51,17 @@ export function DealsQueue({
     deal: Deal,
     action: "verify_deposit" | "approve" | "reject",
     rejectReason: string | null = null,
+    agreedPrice?: number,
   ) {
     setBusyId(deal.id);
     try {
       await review({
-        data: { dealId: deal.id, action, reason: rejectReason },
+        data: {
+          dealId: deal.id,
+          action,
+          reason: rejectReason,
+          ...(agreedPrice === undefined ? {} : { agreedPrice }),
+        },
       });
       toast.success(
         action === "approve"
@@ -63,7 +71,9 @@ export function DealsQueue({
             : "Deal rejected.",
       );
       setRejecting(null);
+      setCompletingLead(null);
       setReason("");
+      setCompletionPrice("");
       onChanged();
     } catch (error) {
       console.error("Could not review deal", error);
@@ -78,10 +88,12 @@ export function DealsQueue({
   return (
     <div className="space-y-6">
       <section>
-        <h2 className="text-xl font-semibold">Deals awaiting approval</h2>
+        <h2 className="text-xl font-semibold">
+          Incoming Leads &amp; Pending Deals
+        </h2>
         <p className="text-sm text-muted-foreground">
-          Salespeople submit deals here. Approving a deal records the sale at
-          the agreed price and credits the salesperson and broker.
+          Broker leads and salesperson deals appear here together. Update their
+          status or record a completed sale.
         </p>
         <div className="mt-4 grid gap-4 lg:grid-cols-2">
           {open.map((deal) => {
@@ -99,8 +111,11 @@ export function DealsQueue({
                       {deal.year} {deal.brand} {deal.model}
                     </h3>
                     <p className="text-xs text-muted-foreground">
-                      Submitted by {deal.salesperson_name ?? "a salesperson"} ·{" "}
-                      {new Date(deal.created_at).toLocaleDateString("en-KE")}
+                      Submitted by{" "}
+                      {deal.source === "broker"
+                        ? `Broker ${deal.broker_name ?? ""}`.trim()
+                        : `Salesperson ${deal.salesperson_name ?? ""}`.trim()}{" "}
+                      · {new Date(deal.created_at).toLocaleDateString("en-KE")}
                     </p>
                   </div>
                   <StatusPill status={deal.status} />
@@ -114,7 +129,9 @@ export function DealsQueue({
                   <div>
                     <dt className="text-xs text-muted-foreground">Payment</dt>
                     <dd className="font-medium">
-                      {PAYMENT_METHOD_LABEL[deal.payment_method]}
+                      {deal.payment_method
+                        ? PAYMENT_METHOD_LABEL[deal.payment_method]
+                        : "To be agreed"}
                     </dd>
                   </div>
                   <div>
@@ -122,7 +139,7 @@ export function DealsQueue({
                       Agreed price
                     </dt>
                     <dd className="font-semibold text-primary">
-                      {formatKsh(agreed)}
+                      {deal.agreed_price ? formatKsh(agreed) : "Not agreed yet"}
                     </dd>
                   </div>
                   <div>
@@ -130,19 +147,19 @@ export function DealsQueue({
                       Listed price
                     </dt>
                     <dd>{formatKsh(list)}</dd>
-                    {discount > 0 && (
+                    {deal.agreed_price && discount > 0 && (
                       <dd className="text-xs font-semibold text-amber-600 dark:text-amber-400">
                         {formatKsh(discount)} discount (
                         {((discount / list) * 100).toFixed(1)}%)
                       </dd>
                     )}
-                    {discount < 0 && (
+                    {deal.agreed_price && discount < 0 && (
                       <dd className="text-xs text-muted-foreground">
                         {formatKsh(-discount)} above list
                       </dd>
                     )}
                   </div>
-                  {deal.broker_name && (
+                  {deal.source === "salesperson" && deal.broker_name && (
                     <div>
                       <dt className="text-xs text-muted-foreground">Broker</dt>
                       <dd>{deal.broker_name}</dd>
@@ -164,10 +181,21 @@ export function DealsQueue({
                   <button
                     type="button"
                     disabled={busyId === deal.id}
-                    onClick={() => void act(deal, "approve")}
+                    onClick={() => {
+                      if (deal.source === "broker" && !deal.agreed_price) {
+                        setCompletingLead(deal);
+                        setCompletionPrice(deal.list_price);
+                      } else {
+                        void act(deal, "approve");
+                      }
+                    }}
                     className="h-9 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-50"
                   >
-                    {busyId === deal.id ? "Working…" : "Approve & record sale"}
+                    {busyId === deal.id
+                      ? "Working…"
+                      : deal.source === "broker"
+                        ? "Convert into Completed Sale"
+                        : "Approve & record sale"}
                   </button>
                   {deal.status === "PENDING" && (
                     <button
@@ -278,6 +306,59 @@ export function DealsQueue({
           >
             {busyId ? "Rejecting…" : "Reject deal"}
           </button>
+        </DialogContent>
+      </Dialog>
+      <Dialog
+        open={completingLead !== null}
+        onOpenChange={(next) => {
+          if (!next) {
+            setCompletingLead(null);
+            setCompletionPrice("");
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Convert broker lead into a completed sale</DialogTitle>
+            <DialogDescription>
+              {completingLead
+                ? `${completingLead.year} ${completingLead.brand} ${completingLead.model} for ${completingLead.client_name}. Confirm the final sale price.`
+                : ""}
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (completingLead)
+                void act(
+                  completingLead,
+                  "approve",
+                  null,
+                  Number(completionPrice),
+                );
+            }}
+            className="space-y-4"
+          >
+            <label className="block space-y-1.5 text-sm font-medium">
+              Final sale price (KSh)
+              <input
+                type="number"
+                min="1"
+                step="1"
+                required
+                value={completionPrice}
+                onChange={(event) => setCompletionPrice(event.target.value)}
+                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+              />
+            </label>
+            <button
+              type="submit"
+              disabled={busyId !== null || !completionPrice}
+              className="h-10 w-full rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-50"
+            >
+              {busyId ? "Recording sale…" : "Record completed sale"}
+            </button>
+          </form>
         </DialogContent>
       </Dialog>
     </div>

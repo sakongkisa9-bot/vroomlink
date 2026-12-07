@@ -22,14 +22,16 @@ import {
 } from "@/components/ui/alert-dialog";
 import { PortalShell, MetricCard } from "@/components/PortalShell";
 import { PurchaseSourceField } from "@/components/PurchaseSourceField";
-import { VehicleFormFields } from "@/components/VehicleFormFields";
+import {
+  VehicleFormFields,
+  type DealerVehicle,
+} from "@/components/VehicleFormFields";
 import { brandCounts, brandKey } from "@/lib/brand";
 import { readVehicleForm } from "@/lib/vehicle-form";
 import { DealsQueue } from "@/components/DealsQueue";
 import { BillingPanel } from "@/components/BillingPanel";
 import { SubscriptionExpiredScreen } from "@/components/SubscriptionExpiredScreen";
 import { YardSettings } from "@/components/YardSettings";
-import { PromoVideoReelButton } from "@/components/PromoVideoReelButton";
 import { PLAN_LIMITS } from "@/lib/billing-plans";
 import { CustomerDepositQueue } from "@/components/CustomerDepositQueue";
 import {
@@ -47,6 +49,7 @@ import {
   resetWorkerPassword,
   resolveAuthenticatedPortalAccess,
   setWorkerCommissionRate,
+  updateDealerWorkerPhone,
   updateDealerCar,
 } from "@/lib/railway-admin.functions";
 import { formatKsh } from "@/lib/format";
@@ -57,12 +60,28 @@ import {
   uploadVehicleImages,
   vehicleImageIdFromUrl,
 } from "@/lib/vehicle-images";
+import {
+  deleteUnlinkedLogbookFile,
+  isLogbookContentType,
+  LOGBOOK_MAX_BYTES,
+  uploadLogbookFile,
+} from "@/lib/logbook";
 import { YardQrCodeButton } from "@/components/YardQrCodeButton";
 import {
   BROKER_LEAD_STATUSES,
   BROKER_LEAD_STATUS_LABEL,
   BROKER_LEAD_STATUS_STYLE,
 } from "@/lib/deals";
+
+function selectedLogbookFile(form: FormData): File | null {
+  const file = form.get("logbookFile");
+  if (!(file instanceof File) || !file.name || file.size === 0) return null;
+  if (!isLogbookContentType(file.type) || file.size > LOGBOOK_MAX_BYTES)
+    throw new Error(
+      "Logbooks must be PDF, JPG, or PNG files no larger than 10 MB.",
+    );
+  return file;
+}
 
 export const Route = createFileRoute("/dealer")({
   validateSearch: z.object({ billing: z.string().optional() }),
@@ -103,6 +122,9 @@ export function DealerWorkspace({
     | "billing"
   >(initialSection ?? (expectedRole === "OWNER" ? "overview" : "inventory"));
   const [costingOpen, setCostingOpen] = useState(false);
+  const [costingVehicle, setCostingVehicle] = useState<DealerVehicle | null>(
+    null,
+  );
   const [liveDashboard, setLiveDashboard] = useState<Awaited<
     ReturnType<typeof getDealerDashboard>
   > | null>(null);
@@ -113,6 +135,7 @@ export function DealerWorkspace({
   const loadPortalAccess = useServerFn(resolveAuthenticatedPortalAccess);
   const setWorkerActive = useServerFn(setDealerWorkerActive);
   const addWorker = useServerFn(createDealerWorker);
+  const saveWorkerPhone = useServerFn(updateDealerWorkerPhone);
   const resetPassword = useServerFn(resetWorkerPassword);
   const [creatingWorker, setCreatingWorker] = useState(false);
   const [updatingWorkerId, setUpdatingWorkerId] = useState<string | null>(null);
@@ -213,6 +236,7 @@ export function DealerWorkspace({
       const name = String(form.get("workerName")).trim();
       const email = String(form.get("workerEmail")).trim();
       const workspaceRole = String(form.get("workspaceRole"));
+      const phone = String(form.get("workerPhone") ?? "").trim();
       if (
         workspaceRole !== "BROKER" &&
         workspaceRole !== "SALESPERSON" &&
@@ -226,6 +250,7 @@ export function DealerWorkspace({
           fullName: name,
           email,
           workspaceRole,
+          phone,
           temporaryPassword:
             String(form.get("temporaryPassword") ?? "") || null,
         },
@@ -240,6 +265,7 @@ export function DealerWorkspace({
                   id: result.workerId,
                   full_name: name,
                   email,
+                  phone,
                   workspace_role: workspaceRole,
                   is_active: true,
                   commission_rate_percent: "0",
@@ -332,12 +358,40 @@ export function DealerWorkspace({
     }
   }
 
+  async function updateLiveWorkerPhone(
+    workerId: string,
+    phone: string,
+  ): Promise<void> {
+    if (!liveDashboard) return;
+    try {
+      await saveWorkerPhone({
+        data: { dealerId: liveDashboard.dealerId, workerId, phone },
+      });
+      setLiveDashboard((current) =>
+        current
+          ? {
+              ...current,
+              staff: current.staff.map((worker) =>
+                worker.id === workerId ? { ...worker, phone } : worker,
+              ),
+            }
+          : current,
+      );
+      toast.success("Staff WhatsApp number saved.");
+    } catch (error) {
+      console.error("Could not save staff WhatsApp number", error);
+      toast.error(
+        error instanceof Error ? error.message : "Could not save phone number.",
+      );
+    }
+  }
+
   if (lockedYardName) {
     return (
       <SubscriptionExpiredScreen
         owner={expectedRole === "OWNER"}
         yardName={lockedYardName}
-        yardSlug={lockedYardSlug ?? undefined}
+        {...(lockedYardSlug ? { yardSlug: lockedYardSlug } : {})}
       />
     );
   }
@@ -434,7 +488,7 @@ export function DealerWorkspace({
               onClick={() => setSection("deals")}
               className={`vroom-tab whitespace-nowrap border-b-2 px-3 py-2 text-sm font-semibold ${section === "deals" ? "vroom-tab-active border-primary text-primary" : "border-transparent text-muted-foreground"}`}
             >
-              Deals
+              Incoming Leads &amp; Pending Deals
               {openDealCount > 0 && (
                 <span className="ml-1.5 rounded-full bg-primary px-1.5 py-0.5 text-[11px] text-primary-foreground">
                   {openDealCount}
@@ -480,6 +534,7 @@ export function DealerWorkspace({
               onSetWorkerActive={(id, isActive) =>
                 void updateLiveWorkerAccess(id, isActive)
               }
+              onUpdateWorkerPhone={updateLiveWorkerPhone}
               onResetPassword={resetStaffPassword}
             />
           ) : expectedRole === "OWNER" && section === "settings" ? (
@@ -488,6 +543,9 @@ export function DealerWorkspace({
               depositSettings={liveDashboard.depositSettings}
               customDomain={liveDashboard.customDomain}
               customDomainAllowed={liveDashboard.allowCustomDomain}
+              logoUrl={liveDashboard.logoUrl}
+              brandColor={liveDashboard.brandColor}
+              documentAuditLogs={liveDashboard.documentAuditLogs}
               onChanged={() => void loadOwnerDashboard()}
             />
           ) : expectedRole === "OWNER" && section === "billing" ? (
@@ -495,7 +553,10 @@ export function DealerWorkspace({
           ) : section === "inventory" ? (
             <InventoryManagement
               dashboard={liveDashboard}
-              onAddVehicle={() => setCostingOpen(true)}
+              onAddVehicle={(vehicle) => {
+                setCostingVehicle(vehicle ?? null);
+                setCostingOpen(true);
+              }}
               onSaved={() => void loadOwnerDashboard()}
             />
           ) : section === "deals" ? (
@@ -515,10 +576,16 @@ export function DealerWorkspace({
             />
           )}
           <CostingDialog
+            key={costingOpen ? (costingVehicle?.id ?? "new") : "closed"}
             stages={liveDashboard.stages}
+            yardId={liveDashboard.dealerId}
             allowVideoUrl={liveDashboard.allowVideoUrl}
+            initialVehicle={costingVehicle}
             open={costingOpen}
-            onOpenChange={setCostingOpen}
+            onOpenChange={(open) => {
+              setCostingOpen(open);
+              if (!open) setCostingVehicle(null);
+            }}
             onSaved={() => void loadOwnerDashboard()}
           />
         </section>
@@ -541,7 +608,7 @@ function InventoryManagement({
   onSaved,
 }: {
   dashboard: Awaited<ReturnType<typeof getDealerDashboard>>;
-  onAddVehicle: () => void;
+  onAddVehicle: (vehicle?: DealerVehicle) => void;
   onSaved: () => void;
 }) {
   const moveStage = useServerFn(moveVehicleStage);
@@ -556,6 +623,11 @@ function InventoryManagement({
   const [brandFilter, setBrandFilter] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [groupBy, setGroupBy] = useState<"stage" | "brand">("stage");
+  const [otpVehicle, setOtpVehicle] = useState<
+    (typeof dashboard.cars)[number] | null
+  >(null);
+  const [otpCode, setOtpCode] = useState("");
+  const [otpBusy, setOtpBusy] = useState(false);
 
   const needle = query.trim().toLowerCase();
   const searched = dashboard.cars.filter(
@@ -636,6 +708,84 @@ function InventoryManagement({
     }
   }
 
+  async function requestLogbookOtp(vehicle: (typeof dashboard.cars)[number]) {
+    setOtpBusy(true);
+    try {
+      const response = await fetch(
+        `/api/vehicles/${vehicle.id}/logbook/request-otp`,
+        { method: "POST", credentials: "same-origin" },
+      );
+      const payload = (await response.json().catch(() => null)) as {
+        message?: string;
+        error?: string;
+      } | null;
+      if (!response.ok)
+        throw new Error(payload?.error ?? "Could not request an OTP.");
+      setOtpCode("");
+      setOtpVehicle(vehicle);
+      toast.success(payload?.message ?? "The owner OTP was emailed.");
+    } catch (error) {
+      console.error("Could not request logbook verification", error);
+      toast.error(
+        error instanceof Error ? error.message : "Could not request an OTP.",
+      );
+    } finally {
+      setOtpBusy(false);
+    }
+  }
+
+  async function verifyLogbookOtp(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!otpVehicle) return;
+    setOtpBusy(true);
+    try {
+      const response = await fetch(
+        `/api/vehicles/${otpVehicle.id}/logbook/verify-otp`,
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ code: otpCode }),
+        },
+      );
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => null)) as {
+          error?: string;
+        } | null;
+        throw new Error(payload?.error ?? "Could not verify the OTP.");
+      }
+
+      const blob = await response.blob();
+      const extension =
+        blob.type === "application/pdf"
+          ? "pdf"
+          : blob.type === "image/jpeg"
+            ? "jpg"
+            : "png";
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.download = `vehicle-logbook-${otpVehicle.id}.${extension}`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      setOtpVehicle(null);
+      setOtpCode("");
+      toast.success("Logbook downloaded.");
+      onSaved();
+    } catch (error) {
+      console.error("Could not verify or download the logbook", error);
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Could not verify or download the logbook.",
+      );
+    } finally {
+      setOtpBusy(false);
+    }
+  }
+
   return (
     <section>
       <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
@@ -648,7 +798,7 @@ function InventoryManagement({
         <div className="flex flex-col items-end gap-1">
           <button
             type="button"
-            onClick={onAddVehicle}
+            onClick={() => onAddVehicle()}
             disabled={vehicleLimitReached}
             className="h-10 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
           >
@@ -767,27 +917,40 @@ function InventoryManagement({
                         </p>
                       )}
                     </div>
+                    <div className="flex shrink-0 flex-col gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setEditingVehicle(vehicle)}
+                        className="rounded-lg border px-3 py-1.5 text-xs font-semibold hover:bg-muted"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onAddVehicle({
+                            ...vehicle,
+                            chassis_number: null,
+                            logbook_number: null,
+                            bay_location: null,
+                          })
+                        }
+                        className="rounded-lg border border-primary/40 px-3 py-1.5 text-xs font-semibold text-primary hover:bg-primary/5"
+                      >
+                        Duplicate Unit
+                      </button>
+                    </div>
+                  </div>
+                  {vehicle.logbook_file_url && (
                     <button
                       type="button"
-                      onClick={() => setEditingVehicle(vehicle)}
-                      className="shrink-0 rounded-lg border px-3 py-1.5 text-xs font-semibold hover:bg-muted"
+                      disabled={otpBusy}
+                      onClick={() => void requestLogbookOtp(vehicle)}
+                      className="mt-3 h-9 w-full rounded-lg border border-primary/40 px-3 text-xs font-semibold text-primary hover:bg-primary/5 disabled:opacity-50"
                     >
-                      Edit
+                      {otpBusy ? "Sending OTP…" : "Download Logbook (OTP)"}
                     </button>
-                  </div>
-                  <div className="mt-3 border-t pt-3">
-                    <PromoVideoReelButton
-                      vehicle={{
-                        year: vehicle.year,
-                        make: vehicle.brand,
-                        model: vehicle.model,
-                        priceKsh: Number(vehicle.selling_price),
-                        images: vehicle.images,
-                      }}
-                      yardName={dashboard.yardName}
-                      allowed={dashboard.allowAutoVideoReel}
-                    />
-                  </div>
+                  )}
                   <div className="mt-3 flex items-center gap-2">
                     <select
                       aria-label={`Move ${vehicle.brand} ${vehicle.model} to another stage`}
@@ -837,6 +1000,7 @@ function InventoryManagement({
         <EditVehicleDialog
           key={editingVehicle.id}
           vehicle={editingVehicle}
+          yardId={dashboard.dealerId}
           stages={dashboard.stages}
           allowVideoUrl={dashboard.allowVideoUrl}
           onOpenChange={(open) => {
@@ -848,6 +1012,57 @@ function InventoryManagement({
           }}
         />
       )}
+      <Dialog
+        open={otpVehicle !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setOtpVehicle(null);
+            setOtpCode("");
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Enter 6-Digit Owner OTP</DialogTitle>
+            <DialogDescription>
+              The yard owner received a one-time code for{" "}
+              {otpVehicle
+                ? `${otpVehicle.year} ${otpVehicle.brand} ${otpVehicle.model}`
+                : "this vehicle"}
+              . It expires in 10 minutes.
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            onSubmit={(event) => void verifyLogbookOtp(event)}
+            className="space-y-4"
+          >
+            <input
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              pattern="[0-9]{6}"
+              minLength={6}
+              maxLength={6}
+              required
+              aria-label="6-digit owner OTP"
+              value={otpCode}
+              onChange={(event) =>
+                setOtpCode(
+                  event.currentTarget.value.replace(/\D/g, "").slice(0, 6),
+                )
+              }
+              className="h-12 w-full rounded-lg border bg-background text-center text-xl tracking-[0.5em]"
+            />
+            <button
+              type="submit"
+              disabled={otpBusy || otpCode.length !== 6}
+              className="h-10 w-full rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-50"
+            >
+              {otpBusy ? "Verifying…" : "Verify and download"}
+            </button>
+          </form>
+        </DialogContent>
+      </Dialog>
       <AlertDialog
         open={deletingVehicle !== null}
         onOpenChange={(open) => {
@@ -884,12 +1099,14 @@ function InventoryManagement({
 
 function EditVehicleDialog({
   vehicle,
+  yardId,
   stages,
   allowVideoUrl,
   onOpenChange,
   onSaved,
 }: {
   vehicle: Awaited<ReturnType<typeof getDealerDashboard>>["cars"][number];
+  yardId: string;
   stages: Awaited<ReturnType<typeof getDealerDashboard>>["stages"];
   allowVideoUrl: boolean;
   onOpenChange: (open: boolean) => void;
@@ -905,20 +1122,28 @@ function EditVehicleDialog({
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     let uploadedImages: string[] = [];
+    let uploadedLogbookUrl: string | null = null;
     setBusy(true);
     try {
       if (!stages.some((stage) => stage.id === form.get("stageId")))
         throw new Error("Choose a valid inventory stage.");
       uploadedImages = await uploadVehicleImages(imageFiles);
+      const logbookFile = selectedLogbookFile(form);
+      if (logbookFile)
+        uploadedLogbookUrl = await uploadLogbookFile(logbookFile, yardId);
       const nextImages = [...images, ...uploadedImages];
       await saveCar({
         data: {
           ...readVehicleForm(form),
+          dealerId: yardId,
           carId: vehicle.id,
           images: nextImages,
+          logbookFileUrl:
+            uploadedLogbookUrl ?? vehicle.logbook_file_url ?? null,
         },
       });
       uploadedImages = [];
+      uploadedLogbookUrl = null;
       const removedImageIds = vehicle.images
         .filter((image) => !images.includes(image))
         .map(vehicleImageIdFromUrl)
@@ -946,6 +1171,16 @@ function EditVehicleDialog({
           console.error(
             "Could not clean up vehicle image uploads",
             cleanupError,
+          );
+        }
+      }
+      if (uploadedLogbookUrl) {
+        try {
+          await deleteUnlinkedLogbookFile(uploadedLogbookUrl);
+        } catch (cleanupError) {
+          console.error("Could not clean up the logbook upload", cleanupError);
+          toast.error(
+            "The vehicle was not saved, and the uploaded logbook may need cleanup.",
           );
         }
       }
@@ -1660,6 +1895,53 @@ function CommissionRateCell({
   );
 }
 
+function WorkerPhoneCell({
+  workerId,
+  phone,
+  disabled,
+  onSave,
+}: {
+  workerId: string;
+  phone: string;
+  disabled: boolean;
+  onSave: (id: string, phone: string) => Promise<void>;
+}) {
+  const [value, setValue] = useState(phone);
+  const [saving, setSaving] = useState(false);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSaving(true);
+    try {
+      await onSave(workerId, value.trim());
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form onSubmit={(event) => void submit(event)} className="flex gap-2">
+      <input
+        type="tel"
+        value={value}
+        onChange={(event) => setValue(event.target.value)}
+        aria-label="Broker or salesperson WhatsApp number"
+        title={value.trim() ? undefined : "WhatsApp number not configured yet"}
+        maxLength={24}
+        disabled={disabled || saving}
+        className="h-9 min-w-32 rounded-lg border bg-background px-2 text-xs"
+      />
+      <button
+        type="submit"
+        disabled={disabled || saving || value.trim() === phone}
+        className="rounded-lg border px-2 text-xs font-semibold disabled:opacity-50"
+      >
+        {saving ? "Saving…" : "Save"}
+      </button>
+    </form>
+  );
+}
+
 function StaffTable({
   liveStaff,
   planTier,
@@ -1670,6 +1952,7 @@ function StaffTable({
   onCreateWorker,
   onLoadLiveData,
   onSetWorkerActive,
+  onUpdateWorkerPhone,
   onResetPassword,
 }: {
   liveStaff: Awaited<ReturnType<typeof getDealerDashboard>>["staff"] | null;
@@ -1681,6 +1964,7 @@ function StaffTable({
   onCreateWorker: (event: FormEvent<HTMLFormElement>) => void;
   onLoadLiveData: () => void;
   onSetWorkerActive: (id: string, isActive: boolean) => void;
+  onUpdateWorkerPhone: (id: string, phone: string) => Promise<void>;
   onResetPassword: (id: string, temporaryPassword: string) => Promise<void>;
 }) {
   const [resetTarget, setResetTarget] = useState<{
@@ -1730,6 +2014,7 @@ function StaffTable({
         id: staff.id,
         name: staff.full_name,
         email: staff.email,
+        phone: staff.phone,
         role: staff.workspace_role,
         is_active: staff.is_active,
         loginStatus: staff.login_status,
@@ -1842,6 +2127,16 @@ function StaffTable({
             </select>
           </label>
           <label className="space-y-1.5 text-sm font-medium">
+            WhatsApp phone (brokers / salespeople)
+            <input
+              name="workerPhone"
+              type="tel"
+              maxLength={24}
+              placeholder="07XXXXXXXX or 2547XXXXXXXX"
+              className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+            />
+          </label>
+          <label className="space-y-1.5 text-sm font-medium">
             Temporary password (optional)
             <input
               name="temporaryPassword"
@@ -1869,12 +2164,13 @@ function StaffTable({
         </form>
       )}
       <div className="overflow-x-auto">
-        <table className="vroom-table w-full min-w-[720px] text-left text-sm">
+        <table className="vroom-table w-full min-w-[880px] text-left text-sm">
           <thead className="border-b text-xs uppercase tracking-wide text-muted-foreground">
             <tr>
               <th className="px-3 py-3 font-semibold">Name</th>
               <th className="px-3 py-3 font-semibold">Email</th>
               <th className="px-3 py-3 font-semibold">Role</th>
+              <th className="px-3 py-3 font-semibold">WhatsApp phone</th>
               <th className="px-3 py-3 font-semibold">Commission</th>
               <th className="px-3 py-3 font-semibold">Status</th>
               <th className="px-3 py-3 font-semibold">Sign-in</th>
@@ -1897,6 +2193,19 @@ function StaffTable({
                         : staff.role === "BROKER"
                           ? "Broker"
                           : "Owner"}
+                  </td>
+                  <td className="px-3 py-4">
+                    {staff.role === "BROKER" || staff.role === "SALESPERSON" ? (
+                      <WorkerPhoneCell
+                        key={`${staff.id}-${staff.phone}`}
+                        workerId={staff.id}
+                        phone={staff.phone}
+                        disabled={!canManageStaff || inactive}
+                        onSave={onUpdateWorkerPhone}
+                      />
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
                   </td>
                   <td className="px-3 py-4">
                     {staff.role === "SALESPERSON" ? (
@@ -1979,7 +2288,7 @@ function StaffTable({
             {liveStaff?.length === 0 && (
               <tr>
                 <td
-                  colSpan={7}
+                  colSpan={8}
                   className="px-3 py-6 text-center text-sm text-muted-foreground"
                 >
                   No workers are registered for this yard.
@@ -1989,7 +2298,7 @@ function StaffTable({
             {liveStaff === null && (
               <tr>
                 <td
-                  colSpan={7}
+                  colSpan={8}
                   className="px-3 py-6 text-center text-sm text-muted-foreground"
                 >
                   Load live staff records to see available accounts.
@@ -2045,13 +2354,17 @@ function StaffTable({
 
 function CostingDialog({
   stages,
+  yardId,
   allowVideoUrl,
+  initialVehicle,
   open,
   onOpenChange,
   onSaved,
 }: {
   stages: Awaited<ReturnType<typeof getDealerDashboard>>["stages"];
+  yardId: string;
   allowVideoUrl: boolean;
+  initialVehicle: DealerVehicle | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSaved: () => void;
@@ -2059,19 +2372,51 @@ function CostingDialog({
   const saveCar = useServerFn(createCarWithImportCosts);
   const deleteImageUploads = useServerFn(deleteVehicleImageUploads);
   const [busy, setBusy] = useState(false);
+  const [images, setImages] = useState(initialVehicle?.images ?? []);
   const [imageFiles, setImageFiles] = useState<File[]>([]);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     setBusy(true);
-    let images: string[] = [];
+    let uploadedImages: string[] = [];
+    let uploadedLogbookUrl: string | null = null;
     try {
-      images = await uploadVehicleImages(imageFiles);
+      const copiedImageFiles = await Promise.all(
+        (initialVehicle ? images : []).map(async (image, index) => {
+          const response = await fetch(image, { credentials: "same-origin" });
+          if (!response.ok) throw new Error("Could not copy a vehicle photo.");
+          const blob = await response.blob();
+          if (!isVehicleImageContentType(blob.type))
+            throw new Error("A vehicle photo has an unsupported image type.");
+          const extension =
+            blob.type === "image/jpeg"
+              ? "jpg"
+              : blob.type === "image/png"
+                ? "png"
+                : "webp";
+          return new File([blob], `vehicle-photo-${index + 1}.${extension}`, {
+            type: blob.type,
+          });
+        }),
+      );
+      uploadedImages = await uploadVehicleImages([
+        ...copiedImageFiles,
+        ...imageFiles,
+      ]);
+      const logbookFile = selectedLogbookFile(form);
+      if (logbookFile)
+        uploadedLogbookUrl = await uploadLogbookFile(logbookFile, yardId);
 
       const result = await saveCar({
-        data: { ...readVehicleForm(form), images },
+        data: {
+          ...readVehicleForm(form),
+          dealerId: yardId,
+          images: uploadedImages,
+          logbookFileUrl: uploadedLogbookUrl,
+        },
       });
-      images = [];
+      uploadedImages = [];
+      uploadedLogbookUrl = null;
       setImageFiles([]);
       toast.success(
         `Vehicle saved. Total true cost: ${formatKsh(result.totalTrueCostKsh)}.`,
@@ -2079,7 +2424,7 @@ function CostingDialog({
       onOpenChange(false);
       onSaved();
     } catch (error) {
-      const orphanedIds = images
+      const orphanedIds = uploadedImages
         .map(vehicleImageIdFromUrl)
         .filter((id): id is string => id !== null);
       if (orphanedIds.length > 0) {
@@ -2092,6 +2437,16 @@ function CostingDialog({
           );
           toast.error(
             "The vehicle could not be saved, and some uploaded images may need cleanup.",
+          );
+        }
+      }
+      if (uploadedLogbookUrl) {
+        try {
+          await deleteUnlinkedLogbookFile(uploadedLogbookUrl);
+        } catch (cleanupError) {
+          console.error("Could not clean up the logbook upload", cleanupError);
+          toast.error(
+            "The vehicle could not be saved, and the uploaded logbook may need cleanup.",
           );
         }
       }
@@ -2120,7 +2475,10 @@ function CostingDialog({
       );
       return;
     }
-    if (imageFiles.length + selected.length > VEHICLE_IMAGE_MAX_COUNT) {
+    if (
+      images.length + imageFiles.length + selected.length >
+      VEHICLE_IMAGE_MAX_COUNT
+    ) {
       toast.error("Add up to 12 vehicle images.");
       return;
     }
@@ -2139,12 +2497,43 @@ function CostingDialog({
         </DialogHeader>
         <form onSubmit={submit} className="space-y-6">
           <VehicleFormFields
+            {...(initialVehicle ? { vehicle: initialVehicle } : {})}
             stages={stages}
             allowVideoUrl={allowVideoUrl}
             mediaSlot={
               <div className="space-y-2">
                 <label className="block space-y-1 text-sm font-medium">
                   Vehicle images
+                  {images.length > 0 && (
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                      {images.map((image, index) => (
+                        <div
+                          key={`${image}-${index}`}
+                          className="relative aspect-[4/3] overflow-hidden rounded-md border"
+                        >
+                          <img
+                            src={image}
+                            alt={`Vehicle photo ${index + 1}`}
+                            className="h-full w-full object-cover"
+                          />
+                          <button
+                            type="button"
+                            aria-label={`Remove photo ${index + 1}`}
+                            onClick={() =>
+                              setImages((current) =>
+                                current.filter(
+                                  (_, imageIndex) => imageIndex !== index,
+                                ),
+                              )
+                            }
+                            className="absolute right-1 top-1 rounded bg-background/90 px-2 py-1 text-xs"
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   <input
                     type="file"
                     accept="image/jpeg,image/png,image/webp"

@@ -149,6 +149,15 @@
   --sidebar-ring: oklch(0.704 0.14 182);
 }
 
+.white-label-theme {
+  --primary: var(--brand-primary);
+  --ring: var(--brand-primary);
+  --sidebar-primary: var(--brand-primary);
+  --color-teal-200: var(--brand-primary);
+  --color-teal-300: var(--brand-primary);
+  --color-teal-400: var(--brand-primary);
+}
+
 @layer base {
   * {
     border-color: var(--color-border);

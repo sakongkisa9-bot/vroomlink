@@ -17,6 +17,25 @@ export function vehicleImageIdFromUrl(url: string): string | null {
   return UUID_PATTERN.test(id) ? id : null;
 }
 
+export async function uploadYardLogo(file: File): Promise<string> {
+  const body = new FormData();
+  body.set("file", file);
+
+  const response = await fetch("/api/yard-logo", {
+    method: "POST",
+    body,
+    credentials: "same-origin",
+  });
+  const payload = (await response.json().catch(() => null)) as {
+    url?: string;
+    error?: string;
+  } | null;
+  if (!response.ok || !payload?.url) {
+    throw new Error(payload?.error ?? "Could not upload the yard logo.");
+  }
+  return payload.url;
+}
+
 export async function uploadVehicleImages(files: File[]): Promise<string[]> {
   if (files.length === 0) return [];
   const body = new FormData();

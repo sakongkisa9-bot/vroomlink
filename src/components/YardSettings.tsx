@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { toast } from "sonner";
+import { uploadYardLogo } from "@/lib/vehicle-images";
 import {
   Dialog,
   DialogContent,
@@ -14,9 +15,11 @@ import {
   deleteYardStage,
   moveYardStage,
   updateCustomerDepositSettings,
+  updateYardBranding,
   updateYardCustomDomain,
   updateYardStage,
 } from "@/lib/railway-admin.functions";
+import type { getDealerDashboard } from "@/lib/railway-admin.functions";
 
 export type YardStage = {
   id: string;
@@ -36,7 +39,11 @@ type CustomerDepositSettings = {
   payment_number: string;
   payment_account: string | null;
   payment_account_name: string;
+  whatsapp_phone: string;
 };
+type DocumentAuditLog = Awaited<
+  ReturnType<typeof getDealerDashboard>
+>["documentAuditLogs"][number];
 
 function errorMessage(error: unknown, fallback: string) {
   return error instanceof Error ? error.message : fallback;
@@ -244,17 +251,24 @@ export function YardSettings({
   depositSettings,
   customDomain,
   customDomainAllowed,
+  logoUrl,
+  brandColor,
+  documentAuditLogs,
   onChanged,
 }: {
   stages: YardStage[];
   depositSettings: CustomerDepositSettings;
   customDomain: string | null;
   customDomainAllowed: boolean;
+  logoUrl: string | null;
+  brandColor: string;
+  documentAuditLogs: DocumentAuditLog[];
   onChanged: () => void;
 }) {
   const addStage = useServerFn(createYardStage);
   const saveDepositSettings = useServerFn(updateCustomerDepositSettings);
   const saveCustomDomain = useServerFn(updateYardCustomDomain);
+  const saveBranding = useServerFn(updateYardBranding);
   const [name, setName] = useState("");
   const [isPublic, setIsPublic] = useState(true);
   const [isAvailable, setIsAvailable] = useState(false);
@@ -277,9 +291,16 @@ export function YardSettings({
   const [paymentAccountName, setPaymentAccountName] = useState(
     depositSettings.payment_account_name,
   );
+  const [whatsappPhone, setWhatsappPhone] = useState(
+    depositSettings.whatsapp_phone,
+  );
   const [savingDepositSettings, setSavingDepositSettings] = useState(false);
   const [domain, setDomain] = useState(customDomain ?? "");
   const [savingDomain, setSavingDomain] = useState(false);
+  const [logo, setLogo] = useState(logoUrl ?? "");
+  const [color, setColor] = useState(brandColor);
+  const [savingBranding, setSavingBranding] = useState(false);
+  const [uploadingLogo, setUploadingLogo] = useState(false);
 
   useEffect(() => {
     setDepositEnabled(depositSettings.deposit_enabled);
@@ -288,6 +309,7 @@ export function YardSettings({
     setPaymentNumber(depositSettings.payment_number);
     setPaymentAccount(depositSettings.payment_account ?? "");
     setPaymentAccountName(depositSettings.payment_account_name);
+    setWhatsappPhone(depositSettings.whatsapp_phone);
   }, [
     depositSettings.deposit_enabled,
     depositSettings.deposit_amount_kes,
@@ -295,11 +317,17 @@ export function YardSettings({
     depositSettings.payment_number,
     depositSettings.payment_account,
     depositSettings.payment_account_name,
+    depositSettings.whatsapp_phone,
   ]);
 
   useEffect(() => {
     setDomain(customDomain ?? "");
   }, [customDomain]);
+
+  useEffect(() => {
+    setLogo(logoUrl ?? "");
+    setColor(brandColor);
+  }, [logoUrl, brandColor]);
 
   async function saveDepositForm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -313,6 +341,7 @@ export function YardSettings({
           paymentNumber,
           paymentAccount: paymentAccount.trim() || null,
           paymentAccountName,
+          whatsappPhone,
         },
       });
       toast.success("Customer deposit payment details saved.");
@@ -409,16 +438,141 @@ export function YardSettings({
         </button>
       </form>
       <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          setSavingBranding(true);
+          void saveBranding({
+            data: {
+              logoUrl: logo.trim() || null,
+              brandColor: color,
+            },
+          })
+            .then(() => {
+              toast.success("White-label branding saved.");
+              onChanged();
+            })
+            .catch((error: unknown) => {
+              console.error("Could not save yard branding", error);
+              toast.error(
+                errorMessage(error, "Could not save white-label branding."),
+              );
+            })
+            .finally(() => setSavingBranding(false));
+        }}
+        className="space-y-4 rounded-xl border bg-card p-4"
+      >
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="font-semibold">White-label branding</h3>
+            {!customDomainAllowed && (
+              <span className="rounded-full bg-amber-500/15 px-2.5 py-1 text-xs font-semibold text-amber-800">
+                Enterprise Feature
+              </span>
+            )}
+          </div>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Use your yard logo and brand color on your showroom and workspaces.
+          </p>
+        </div>
+        <label className="block space-y-1.5 text-sm font-medium">
+          Logo URL (paste or upload)
+          <input
+            type="text"
+            value={logo}
+            onChange={(event) => setLogo(event.target.value)}
+            disabled={!customDomainAllowed}
+            maxLength={2048}
+            placeholder="https://example.com/logo.png"
+            className={inputClass}
+          />
+        </label>
+        <label className="block space-y-1.5 text-sm font-medium">
+          Upload logo image
+          <input
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            disabled={!customDomainAllowed || uploadingLogo}
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (!file) return;
+              if (file.size > 10 * 1024 * 1024) {
+                toast.error("Choose an image no larger than 10 MB.");
+                event.target.value = "";
+                return;
+              }
+              setUploadingLogo(true);
+              void uploadYardLogo(file)
+                .then((url) => {
+                  setLogo(url);
+                  toast.success("Logo uploaded. Save branding to apply it.");
+                })
+                .catch((error: unknown) => {
+                  console.error("Could not upload the yard logo", error);
+                  toast.error(
+                    errorMessage(error, "Could not upload the yard logo."),
+                  );
+                })
+                .finally(() => {
+                  setUploadingLogo(false);
+                  event.target.value = "";
+                });
+            }}
+            className="block w-full text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-muted file:px-3 file:py-2 file:text-sm file:font-semibold"
+          />
+          <span className="block text-xs font-normal text-muted-foreground">
+            JPEG, PNG, or WebP up to 10 MB.
+          </span>
+        </label>
+        <label className="flex items-center gap-3 text-sm font-medium">
+          Brand color
+          <input
+            type="color"
+            value={color}
+            onChange={(event) => setColor(event.target.value)}
+            disabled={!customDomainAllowed}
+            aria-label="Brand color"
+            className="h-10 w-14 cursor-pointer rounded border bg-background p-1 disabled:cursor-not-allowed"
+          />
+          <span className="font-mono text-xs text-muted-foreground">
+            {color}
+          </span>
+        </label>
+        <button
+          type="submit"
+          disabled={!customDomainAllowed || savingBranding || uploadingLogo}
+          className="h-10 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {savingBranding ? "Saving…" : "Save branding"}
+        </button>
+      </form>
+      <form
         onSubmit={(event) => void saveDepositForm(event)}
         className="space-y-4 rounded-xl border bg-card p-4"
       >
         <div>
-          <h3 className="font-semibold">Customer Deposit Payment Details</h3>
+          <h3 className="font-semibold">
+            WhatsApp Contact &amp; Customer Deposit Payment Details
+          </h3>
           <p className="mt-1 text-sm text-muted-foreground">
             These details are shown to buyers reserving vehicles that are in
             your yard.
           </p>
         </div>
+        <label className="block space-y-1.5 text-sm font-medium">
+          Yard WhatsApp contact number
+          <input
+            type="tel"
+            value={whatsappPhone}
+            onChange={(event) => setWhatsappPhone(event.target.value)}
+            maxLength={24}
+            placeholder="07XXXXXXXX or 2547XXXXXXXX"
+            className={inputClass}
+          />
+          <span className="block text-xs font-normal text-muted-foreground">
+            Buyers without a broker referral will use this number to contact
+            your yard.
+          </span>
+        </label>
         <label className="flex items-center gap-2 text-sm font-medium">
           <input
             type="checkbox"
@@ -517,6 +671,67 @@ export function YardSettings({
           />
         ))}
       </ol>
+      <section className="space-y-3">
+        <div>
+          <h3 className="text-lg font-semibold">Logbook Download Audit Log</h3>
+          <p className="text-sm text-muted-foreground">
+            Owner and manager downloads recorded after OTP verification.
+          </p>
+        </div>
+        {documentAuditLogs.length === 0 ? (
+          <p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
+            No logbook downloads have been recorded.
+          </p>
+        ) : (
+          <div className="overflow-x-auto rounded-xl border">
+            <table className="w-full min-w-[640px] text-left text-sm">
+              <thead className="bg-muted/60">
+                <tr>
+                  <th scope="col" className="px-4 py-3 font-semibold">
+                    Vehicle
+                  </th>
+                  <th scope="col" className="px-4 py-3 font-semibold">
+                    Downloaded by
+                  </th>
+                  <th scope="col" className="px-4 py-3 font-semibold">
+                    Role
+                  </th>
+                  <th scope="col" className="px-4 py-3 font-semibold">
+                    Date and time
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {documentAuditLogs.map((entry) => (
+                  <tr key={entry.id}>
+                    <td className="px-4 py-3">{entry.vehicle_name}</td>
+                    <td className="px-4 py-3">
+                      <span className="block font-medium">
+                        {entry.downloaded_by_name}
+                      </span>
+                      <span className="text-xs text-muted-foreground">
+                        {entry.downloaded_by_email}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3">
+                      {entry.downloaded_by_role === "OWNER"
+                        ? "Owner"
+                        : "Manager"}
+                    </td>
+                    <td className="px-4 py-3">
+                      {new Intl.DateTimeFormat("en-KE", {
+                        dateStyle: "medium",
+                        timeStyle: "short",
+                        timeZone: "Africa/Nairobi",
+                      }).format(new Date(entry.created_at))}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
       <form
         onSubmit={(event) => void submit(event)}
         className="space-y-3 rounded-xl border border-dashed bg-card p-4"

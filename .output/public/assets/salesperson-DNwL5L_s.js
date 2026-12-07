@@ -1,1 +1,0 @@
-import{t as e}from"./SalespersonWorkspace-pG5Kajlk.js";var t=e;export{t as component};

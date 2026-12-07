@@ -1,0 +1,1 @@
+import{t as e}from"./SalespersonWorkspace-Dw3wmoIB.js";var t=e;export{t as component};
