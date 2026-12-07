@@ -267,6 +267,54 @@ button.bg-primary:not(:disabled):active {
   animation: pulse-glow 2s infinite;
 }
 
+.showroom-grid {
+  background-image:
+    linear-gradient(rgba(196, 243, 238, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(196, 243, 238, 0.035) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+
+.showroom-orb {
+  width: min(24rem, 55vw);
+  aspect-ratio: 1;
+  opacity: 0.16;
+  will-change: transform;
+}
+
+.showroom-orb-teal {
+  top: -30%;
+  left: 12%;
+  background: #14b8a6;
+  animation: showroom-float-teal 16s ease-in-out infinite;
+}
+
+.showroom-orb-amber {
+  right: 4%;
+  bottom: -48%;
+  background: #f59e0b;
+  animation: showroom-float-amber 14s ease-in-out infinite;
+}
+
+@keyframes showroom-float-teal {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(5vw, 8vh, 0) scale(1.08);
+  }
+}
+
+@keyframes showroom-float-amber {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-5vw, -7vh, 0) scale(1.1);
+  }
+}
+
 @keyframes pulse-glow {
   0%,
   100% {
@@ -288,6 +336,10 @@ button.bg-primary:not(:disabled):active {
   .live-dot {
     animation: none;
     transition: none;
+  }
+
+  .showroom-orb {
+    animation: none;
   }
 
   .vroom-card:hover,

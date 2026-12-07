@@ -465,7 +465,15 @@ function VroomLinkLanding() {
       <main id="top">
         <section className="relative overflow-hidden bg-[#092d32] text-white">
           <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_75%_30%,rgba(20,184,166,0.22),transparent_38%),linear-gradient(120deg,transparent_45%,rgba(255,255,255,0.035)_45%,transparent_45.2%)]" />
-          <div className="relative mx-auto grid max-w-7xl items-center gap-14 px-5 py-20 sm:px-8 sm:py-28 lg:grid-cols-[1.05fr_0.95fr]">
+          <div
+            aria-hidden="true"
+            className="showroom-ambient pointer-events-none absolute inset-0"
+          >
+            <div className="showroom-grid absolute inset-0" />
+            <div className="showroom-orb showroom-orb-teal absolute rounded-full blur-3xl" />
+            <div className="showroom-orb showroom-orb-amber absolute rounded-full blur-3xl" />
+          </div>
+          <div className="relative z-10 mx-auto grid max-w-7xl items-center gap-14 px-5 py-20 sm:px-8 sm:py-28 lg:grid-cols-[1.05fr_0.95fr]">
             <div className="max-w-2xl">
               <p className="inline-flex items-center gap-2 rounded-full border border-teal-300/25 bg-teal-300/10 px-4 py-2 text-xs font-bold uppercase tracking-[0.18em] text-teal-200">
                 The operating system for car yards

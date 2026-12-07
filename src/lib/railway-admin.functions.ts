@@ -3426,7 +3426,7 @@ export const setDealerSubscriptionActive = createServerFn({ method: "POST" })
     );
   });
 
-const deleteDealerSchema = z.object({ dealerId: uuid });
+const deleteDealerSchema = z.object({ dealerId: z.string().trim().min(1) });
 
 export const deleteDealer = createServerFn({ method: "POST" })
   .middleware([requireRailwayAuth])
