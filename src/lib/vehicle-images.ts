@@ -6,6 +6,11 @@ export const VEHICLE_IMAGE_TYPES = [
 export const VEHICLE_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 export const VEHICLE_IMAGE_MAX_COUNT = 12;
 export const VEHICLE_SUBSCRIPTION_INACTIVE_CODE = "YARD_SUBSCRIPTION_INACTIVE";
+export type PreparedVehicleImage = {
+  name: string;
+  lastModified: number;
+  blob: Blob;
+};
 const VEHICLE_IMAGE_MAX_COMPRESSED_BYTES = 400 * 1024;
 const VEHICLE_IMAGE_MAX_WIDTH = 1400;
 const VEHICLE_MANAGER_SUBSCRIPTION_MESSAGE =
@@ -124,6 +129,33 @@ export async function compressVehicleImage(file: File): Promise<File> {
   return readOriginalImage(file);
 }
 
+export async function prepareVehicleImage(
+  file: File,
+): Promise<PreparedVehicleImage> {
+  const buffer = await new Promise<ArrayBuffer>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (reader.result instanceof ArrayBuffer) resolve(reader.result);
+      else reject(new Error("The selected image file could not be accessed."));
+    };
+    reader.onerror = () =>
+      reject(new Error("The selected image file could not be accessed."));
+    reader.onabort = () =>
+      reject(new Error("The selected image file could not be accessed."));
+    reader.readAsArrayBuffer(file);
+  });
+  const snapshot = new File([buffer], file.name, {
+    type: file.type,
+    lastModified: file.lastModified,
+  });
+  const compressed = await compressVehicleImage(snapshot);
+  return {
+    name: compressed.name,
+    lastModified: compressed.lastModified,
+    blob: compressed,
+  };
+}
+
 export function vehicleImageIdFromUrl(url: string): string | null {
   if (!url.startsWith(IMAGE_URL_PREFIX)) return null;
   const id = url.slice(IMAGE_URL_PREFIX.length);
@@ -155,9 +187,17 @@ export async function uploadVehicleImages(
 ): Promise<string[]> {
   if (files.length === 0) return [];
   const compressedFiles = await Promise.all(files.map(compressVehicleImage));
+  return uploadCompressedVehicleImages(compressedFiles, yardId);
+}
+
+export async function uploadCompressedVehicleImages(
+  files: File[],
+  yardId?: string,
+): Promise<string[]> {
+  if (files.length === 0) return [];
   const body = new FormData();
   if (yardId) body.set("yardId", yardId);
-  for (const file of compressedFiles) body.append("files", file);
+  for (const file of files) body.append("files", file);
 
   let response: Response;
   try {

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   compressVehicleImage,
   isVehicleImageFile,
+  prepareVehicleImage,
   uploadVehicleImages,
   vehicleImageIdFromUrl,
 } from "@/lib/vehicle-images";
@@ -31,6 +32,23 @@ describe("Railway vehicle images", () => {
     expect(result.name).toBe(file.name);
     expect(result.type).toBe("image/jpeg");
     expect(result.size).toBe(file.size);
+  });
+
+  it("snapshots selected image bytes before preparing them for upload", async () => {
+    const bitmapMock = vi
+      .fn()
+      .mockRejectedValue(new Error("Unsupported image decoder"));
+    vi.stubGlobal("createImageBitmap", bitmapMock);
+    const file = new File(["gallery image"], "gallery.jpg", {
+      type: "image/jpeg",
+    });
+
+    const prepared = await prepareVehicleImage(file);
+
+    expect(bitmapMock).toHaveBeenCalledOnce();
+    expect(bitmapMock.mock.calls[0]?.[0]).not.toBe(file);
+    expect(prepared.blob).not.toBe(file);
+    expect(prepared.blob.size).toBe(file.size);
   });
 
   it("accepts only local image URLs with a UUID", () => {

@@ -57,10 +57,13 @@ import { formatKsh } from "@/lib/format";
 import {
   VEHICLE_IMAGE_MAX_BYTES,
   VEHICLE_IMAGE_MAX_COUNT,
+  compressVehicleImage,
   isVehicleImageFile,
-  uploadVehicleImages,
+  prepareVehicleImage,
+  uploadCompressedVehicleImages,
   vehicleErrorMessage,
   vehicleImageIdFromUrl,
+  type PreparedVehicleImage,
 } from "@/lib/vehicle-images";
 import {
   deleteUnlinkedLogbookFile,
@@ -1246,7 +1249,8 @@ function EditVehicleDialog({
   const deleteImageUploads = useServerFn(deleteVehicleImageUploads);
   const [busy, setBusy] = useState(false);
   const [images, setImages] = useState(vehicle.images);
-  const [imageFiles, setImageFiles] = useState<File[]>([]);
+  const [imageFiles, setImageFiles] = useState<PreparedVehicleImage[]>([]);
+  const [preparingImages, setPreparingImages] = useState(false);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -1257,7 +1261,13 @@ function EditVehicleDialog({
     try {
       if (!stages.some((stage) => stage.id === form.get("stageId")))
         throw new Error("Choose a valid inventory stage.");
-      uploadedImages = await uploadVehicleImages(imageFiles, yardId);
+      uploadedImages = await uploadCompressedVehicleImages(
+        imageFiles.map(
+          ({ name, lastModified, blob }) =>
+            new File([blob], name, { type: blob.type, lastModified }),
+        ),
+        yardId,
+      );
       const logbookFile = selectedLogbookFile(form);
       if (logbookFile)
         uploadedLogbookUrl = await uploadLogbookFile(logbookFile, yardId);
@@ -1381,6 +1391,8 @@ function EditVehicleDialog({
                     const selected = Array.from(
                       event.currentTarget.files ?? [],
                     );
+                    event.currentTarget.value = "";
+                    if (selected.length === 0) return;
                     const invalidFile = selected.find(
                       (file) =>
                         !isVehicleImageFile(file) ||
@@ -1395,11 +1407,34 @@ function EditVehicleDialog({
                       VEHICLE_IMAGE_MAX_COUNT
                     )
                       toast.error("Add up to 12 vehicle images.");
-                    else setImageFiles((current) => [...current, ...selected]);
-                    event.currentTarget.value = "";
+                    else {
+                      setPreparingImages(true);
+                      void Promise.all(selected.map(prepareVehicleImage))
+                        .then((prepared) =>
+                          setImageFiles((current) => [...current, ...prepared]),
+                        )
+                        .catch((error: unknown) => {
+                          console.error(
+                            "Could not prepare selected vehicle images",
+                            error,
+                          );
+                          toast.error(
+                            error instanceof Error
+                              ? vehicleErrorMessage(error.message)
+                              : "Could not read the selected vehicle images.",
+                          );
+                        })
+                        .finally(() => setPreparingImages(false));
+                    }
                   }}
+                  disabled={preparingImages}
                   className="block w-full rounded-lg border bg-background px-3 py-2 font-normal"
                 />
+                {preparingImages && (
+                  <p className="text-xs text-muted-foreground">
+                    Preparing selected photos…
+                  </p>
+                )}
                 {imageFiles.map((file, index) => (
                   <div
                     key={`${file.name}-${file.lastModified}`}
@@ -1423,7 +1458,7 @@ function EditVehicleDialog({
           />
           <button
             type="submit"
-            disabled={busy}
+            disabled={busy || preparingImages}
             className="h-10 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-50"
           >
             {busy ? "Saving…" : "Save changes"}
@@ -2715,7 +2750,8 @@ function CostingDialog({
   const deleteImageUploads = useServerFn(deleteVehicleImageUploads);
   const [busy, setBusy] = useState(false);
   const [images, setImages] = useState(initialVehicle?.images ?? []);
-  const [imageFiles, setImageFiles] = useState<File[]>([]);
+  const [imageFiles, setImageFiles] = useState<PreparedVehicleImage[]>([]);
+  const [preparingImages, setPreparingImages] = useState(false);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -2740,8 +2776,17 @@ function CostingDialog({
           });
         }),
       );
-      uploadedImages = await uploadVehicleImages(
-        [...copiedImageFiles, ...imageFiles],
+      const compressedCopiedImages = await Promise.all(
+        copiedImageFiles.map(compressVehicleImage),
+      );
+      uploadedImages = await uploadCompressedVehicleImages(
+        [
+          ...compressedCopiedImages,
+          ...imageFiles.map(
+            ({ name, lastModified, blob }) =>
+              new File([blob], name, { type: blob.type, lastModified }),
+          ),
+        ],
         yardId,
       );
       const logbookFile = selectedLogbookFile(form);
@@ -2804,10 +2849,9 @@ function CostingDialog({
     }
   }
 
-  function addImageFiles(files: FileList | null) {
-    if (!files?.length) return;
-    const selected = Array.from(files);
-    const invalidFile = selected.find(
+  async function addImageFiles(files: File[]) {
+    if (files.length === 0) return;
+    const invalidFile = files.find(
       (file) =>
         !isVehicleImageFile(file) ||
         file.size > VEHICLE_IMAGE_MAX_BYTES,
@@ -2819,13 +2863,26 @@ function CostingDialog({
       return;
     }
     if (
-      images.length + imageFiles.length + selected.length >
+      images.length + imageFiles.length + files.length >
       VEHICLE_IMAGE_MAX_COUNT
     ) {
       toast.error("Add up to 12 vehicle images.");
       return;
     }
-    setImageFiles((current) => [...current, ...selected]);
+    setPreparingImages(true);
+    try {
+      const prepared = await Promise.all(files.map(prepareVehicleImage));
+      setImageFiles((current) => [...current, ...prepared]);
+    } catch (error) {
+      console.error("Could not prepare selected vehicle images", error);
+      toast.error(
+        error instanceof Error
+          ? vehicleErrorMessage(error.message)
+          : "Could not read the selected vehicle images.",
+      );
+    } finally {
+      setPreparingImages(false);
+    }
   }
 
   return (
@@ -2882,11 +2939,20 @@ function CostingDialog({
                     accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
                     multiple
                     onChange={(event) => {
-                      addImageFiles(event.currentTarget.files);
+                      const selected = Array.from(
+                        event.currentTarget.files ?? [],
+                      );
                       event.currentTarget.value = "";
+                      void addImageFiles(selected);
                     }}
+                    disabled={preparingImages}
                     className="block w-full rounded-lg border bg-background px-3 py-2 font-normal file:mr-3 file:rounded-md file:border-0 file:bg-muted file:px-3 file:py-1.5 file:text-sm file:font-medium"
                   />
+                  {preparingImages && (
+                    <span className="block text-xs font-normal text-muted-foreground">
+                      Preparing selected photos…
+                    </span>
+                  )}
                   <span className="block text-xs font-normal text-muted-foreground">
                     JPG, JPEG, PNG or WEBP · up to 10 MB each · maximum 12 images
                   </span>
@@ -2922,7 +2988,7 @@ function CostingDialog({
           />
           <button
             type="submit"
-            disabled={busy}
+            disabled={busy || preparingImages}
             className="h-10 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-50"
           >
             {busy ? "Saving…" : "Save vehicle and costs"}
