@@ -867,15 +867,13 @@ export const updateDealerCar = createServerFn({ method: "POST" })
       );
     const actor = principal(context);
     return withRailwayTransaction(actor, async (transaction) => {
-      const [vehicleYard] = await transaction<{ dealer_id: string }[]>`
-        select dealer_id from cars
-        where id = ${data.carId} and deleted_at is null
-      `;
-      if (!vehicleYard)
-        throw new Error("Vehicle not found in your yard.");
-      const dealerId = vehicleYard.dealer_id;
-      if (data.dealerId && data.dealerId !== dealerId)
-        throw new Error("Vehicle not found in your yard.");
+        const dealerId = await resolveCurrentDealerId(
+          transaction,
+          actor.userId,
+          data.dealerId,
+          ["OWNER", "YARD_MANAGER"],
+          actor.workerEmail,
+        );
       await assertDealerWorker(
         transaction,
         dealerId,
@@ -884,13 +882,27 @@ export const updateDealerCar = createServerFn({ method: "POST" })
         actor.workerEmail,
       );
 
+      const [vehicleYard] = await transaction<{ dealer_id: string }[]>`
+        select dealer_id from cars
+        where id = ${data.carId} and deleted_at is null
+      `;
+      if (!vehicleYard || vehicleYard.dealer_id !== dealerId)
+        throw new Error("Vehicle not found in your yard.");
+
       const [dealerPlan] = await transaction<
         { plan_tier: PlanTier; scheduled_plan_tier: PlanTier | null }[]
       >`
         select plan_tier, scheduled_plan_tier from dealers
         where id = ${dealerId} for update
       `;
-      if (!dealerPlan) throw new Error("Yard not found.");
+      if (!dealerPlan) {
+        console.error("[Vehicle Save] Yard not found", {
+          incomingYardId: data.dealerId,
+          vehicleId: data.carId,
+          userEmail: actor.workerEmail,
+        });
+        throw new Error("Yard not found.");
+      }
       const plan = billingPlan(
         dealerPlan.scheduled_plan_tier ?? dealerPlan.plan_tier,
       );

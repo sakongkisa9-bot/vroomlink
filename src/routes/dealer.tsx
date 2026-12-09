@@ -575,6 +575,7 @@ export function DealerWorkspace({
           ) : section === "inventory" ? (
             <InventoryManagement
               dashboard={liveDashboard}
+              yardId={liveDashboard.dealerId}
               onAddVehicle={(vehicle) => {
                 setCostingVehicle(vehicle ?? null);
                 setCostingOpen(true);
@@ -695,10 +696,12 @@ async function createWatermarkedLogbook(blob: Blob, yardName: string) {
 
 function InventoryManagement({
   dashboard,
+  yardId,
   onAddVehicle,
   onSaved,
 }: {
   dashboard: Awaited<ReturnType<typeof getDealerDashboard>>;
+  yardId: string;
   onAddVehicle: (vehicle?: DealerVehicle) => void;
   onSaved: () => void;
 }) {
@@ -1129,7 +1132,7 @@ function InventoryManagement({
         <EditVehicleDialog
           key={editingVehicle.id}
           vehicle={editingVehicle}
-          yardId={dashboard.dealerId}
+          yardId={yardId}
           stages={dashboard.stages}
           allowVideoUrl={dashboard.allowVideoUrl}
           onOpenChange={(open) => {
