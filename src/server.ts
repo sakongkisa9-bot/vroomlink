@@ -73,9 +73,13 @@ function limitRequestBody(request: Request): Request {
       },
     }),
   );
-  const init: RequestInit = { body };
+  const init: RequestInit = {
+    method: request.method,
+    headers: request.headers,
+    body,
+  };
   Object.assign(init, { duplex: "half" });
-  return new Request(request, init);
+  return new Request(request.url, init);
 }
 
 class RequestBodyTooLargeError extends Error {
