@@ -734,7 +734,6 @@ export const createCarWithImportCosts = createServerFn({ method: "POST" })
           and (d.current_period_end is null or d.current_period_end > now())) desc,
           w.created_at asc
         limit 1
-        for update of d
       `;
       if (!dealer)
         throw new Error("Unauthorized: active dealer membership required.");
