@@ -12,6 +12,12 @@ function json(body: unknown, status: number) {
   return Response.json(body, { status });
 }
 
+function isUuid(value: string) {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+    value,
+  );
+}
+
 function matchesImageSignature(type: string, bytes: Uint8Array): boolean {
   if (type === "image/jpeg") return bytes[0] === 0xff && bytes[1] === 0xd8;
   if (type === "image/png")
@@ -48,7 +54,11 @@ async function uploadImages({ request }: { request: Request }) {
   if ((session.user as { mustChangePassword?: boolean }).mustChangePassword)
     return json({ error: "Change your temporary password first." }, 403);
 
-  const files = (await request.formData())
+  const form = await request.formData();
+  const yardId = String(form.get("yardId") ?? "");
+  if (yardId && !isUuid(yardId))
+    return json({ error: "Choose a valid yard." }, 400);
+  const files = form
     .getAll("files")
     .filter((entry): entry is File => entry instanceof File);
   if (files.length === 0 || files.length > VEHICLE_IMAGE_MAX_COUNT)
@@ -83,24 +93,31 @@ async function uploadImages({ request }: { request: Request }) {
         const [membership] = await transaction<{
           dealer_id: string;
           workspace_role: string;
-          subscription_active: boolean;
+          subscription_valid: boolean;
         }[]>`
           select w.dealer_id, w.workspace_role,
-            d.is_active and d.subscription_status in ('trial', 'active')
+            d.subscription_status in ('trial', 'active')
               and (d.current_period_end is null or d.current_period_end > now())
-              as subscription_active
+              as subscription_valid
           from workers w
           join dealers d on d.id = w.dealer_id
-          where w.auth_user_id = ${session.user.id}
-            and w.is_active
-            and w.workspace_role in ('OWNER', 'YARD_MANAGER', 'SALESPERSON')
-          order by (d.is_active and d.subscription_status in ('trial', 'active')
+          where (
+            (w.auth_user_id = ${session.user.id} and w.is_active
+              and w.workspace_role in ('OWNER', 'YARD_MANAGER', 'SALESPERSON'))
+            or (
+              w.workspace_role = 'OWNER'
+              and lower(w.email) = lower(${session.user.email})
+            )
+          )
+            and (${yardId || null}::uuid is null or d.id = ${yardId || null})
+          order by (w.auth_user_id = ${session.user.id}) desc nulls last,
+            (d.subscription_status in ('trial', 'active')
             and (d.current_period_end is null or d.current_period_end > now())) desc,
             w.created_at asc
           limit 1
         `;
         if (!membership) throw new Error("NO_YARD_ACCESS");
-        if (!membership.subscription_active) {
+        if (!membership.subscription_valid) {
           if (membership.workspace_role === "YARD_MANAGER")
             throw new Error(VEHICLE_SUBSCRIPTION_INACTIVE_CODE);
           throw new Error("NO_YARD_ACCESS");

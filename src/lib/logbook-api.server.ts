@@ -27,7 +27,9 @@ export async function assertLogbookWorker(
   transaction: TransactionSql,
   yardId: string,
   userId: string,
+  userEmail?: string,
 ) {
+  const canMatchOwnerEmail = Boolean(userEmail && userEmail !== "unknown");
   const [worker] = await transaction<
     {
       id: string;
@@ -40,9 +42,14 @@ export async function assertLogbookWorker(
     from workers w
     join dealers d on d.id = w.dealer_id
     where w.dealer_id = ${yardId}
-      and w.auth_user_id = ${userId}
-      and w.is_active
-      and d.is_active
+      and (
+        (w.auth_user_id = ${userId} and w.is_active)
+        or (
+          ${canMatchOwnerEmail}
+          and w.workspace_role = 'OWNER'
+          and lower(w.email) = lower(${userEmail ?? ""})
+        )
+      )
       and d.subscription_status in ('trial', 'active')
       and (d.current_period_end is null or d.current_period_end > now())
       and w.workspace_role in ('OWNER', 'YARD_MANAGER')

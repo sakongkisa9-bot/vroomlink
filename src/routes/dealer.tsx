@@ -57,6 +57,7 @@ import { formatKsh } from "@/lib/format";
 import {
   VEHICLE_IMAGE_MAX_BYTES,
   VEHICLE_IMAGE_MAX_COUNT,
+  isVehicleImageFile,
   isVehicleImageContentType,
   uploadVehicleImages,
   vehicleErrorMessage,
@@ -1257,7 +1258,7 @@ function EditVehicleDialog({
     try {
       if (!stages.some((stage) => stage.id === form.get("stageId")))
         throw new Error("Choose a valid inventory stage.");
-      uploadedImages = await uploadVehicleImages(imageFiles);
+      uploadedImages = await uploadVehicleImages(imageFiles, yardId);
       const logbookFile = selectedLogbookFile(form);
       if (logbookFile)
         uploadedLogbookUrl = await uploadLogbookFile(logbookFile, yardId);
@@ -1383,7 +1384,7 @@ function EditVehicleDialog({
                     );
                     const invalidFile = selected.find(
                       (file) =>
-                        !isVehicleImageContentType(file.type) ||
+                        !isVehicleImageFile(file) ||
                         file.size > VEHICLE_IMAGE_MAX_BYTES,
                     );
                     if (invalidFile)
@@ -2741,10 +2742,10 @@ function CostingDialog({
           });
         }),
       );
-      uploadedImages = await uploadVehicleImages([
-        ...copiedImageFiles,
-        ...imageFiles,
-      ]);
+      uploadedImages = await uploadVehicleImages(
+        [...copiedImageFiles, ...imageFiles],
+        yardId,
+      );
       const logbookFile = selectedLogbookFile(form);
       if (logbookFile)
         uploadedLogbookUrl = await uploadLogbookFile(logbookFile, yardId);
@@ -2810,7 +2811,7 @@ function CostingDialog({
     const selected = Array.from(files);
     const invalidFile = selected.find(
       (file) =>
-        !isVehicleImageContentType(file.type) ||
+        !isVehicleImageFile(file) ||
         file.size > VEHICLE_IMAGE_MAX_BYTES,
     );
     if (invalidFile) {

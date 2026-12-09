@@ -37,6 +37,7 @@ async function deleteUnlinkedLogbook({
           transaction,
           file.yard_id,
           actor.userId,
+          actor.email,
         );
         if (!worker) throw new Error("LOGBOOK_ACCESS_DENIED");
         const [row] = await transaction<{ id: string }[]>`

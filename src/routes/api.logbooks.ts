@@ -68,6 +68,7 @@ async function uploadLogbook({ request }: { request: Request }) {
           transaction,
           yardId,
           actor.userId,
+          actor.email,
         );
         if (!worker) {
           const [inactiveManager] = await transaction<{ found: boolean }[]>`

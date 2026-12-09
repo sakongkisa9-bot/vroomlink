@@ -10,6 +10,12 @@ const VEHICLE_IMAGE_MAX_COMPRESSED_BYTES = 400 * 1024;
 const VEHICLE_IMAGE_MAX_WIDTH = 1400;
 const VEHICLE_MANAGER_SUBSCRIPTION_MESSAGE =
   "This yard's subscription is currently inactive. Please ask the Yard Owner to renew billing before adding new vehicles.";
+const VEHICLE_IMAGE_EXTENSION_TYPES: Record<string, string> = {
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+};
 
 const IMAGE_URL_PREFIX = "/api/vehicle-images/";
 const UUID_PATTERN =
@@ -19,6 +25,13 @@ export function isVehicleImageContentType(
   value: string,
 ): value is (typeof VEHICLE_IMAGE_TYPES)[number] {
   return (VEHICLE_IMAGE_TYPES as readonly string[]).includes(value);
+}
+
+export function isVehicleImageFile(file: Pick<File, "name" | "type">): boolean {
+  return (
+    file.type.toLowerCase().startsWith("image/") ||
+    /\.(jpg|jpeg|png|webp)$/i.test(file.name)
+  );
 }
 
 export function vehicleErrorMessage(message: string): string {
@@ -39,10 +52,7 @@ async function canvasBlob(
 }
 
 async function readOriginalImage(file: File): Promise<File> {
-  if (
-    file.size > VEHICLE_IMAGE_MAX_BYTES ||
-    !/\.(jpg|jpeg|png|webp)$/i.test(file.name)
-  )
+  if (file.size > VEHICLE_IMAGE_MAX_BYTES || !isVehicleImageFile(file))
     throw new Error(`Could not read ${file.name} as an image.`);
 
   await new Promise<void>((resolve, reject) => {
@@ -54,7 +64,17 @@ async function readOriginalImage(file: File): Promise<File> {
       reject(new Error(`Could not read ${file.name} as an image.`));
     reader.readAsDataURL(file);
   });
-  return file;
+  const declaredType = file.type.toLowerCase();
+  const extension = file.name.match(/\.([^.]+)$/)?.[1]?.toLowerCase();
+  const type =
+    declaredType === "image/jpg"
+      ? "image/jpeg"
+      : isVehicleImageContentType(declaredType)
+        ? declaredType
+        : (VEHICLE_IMAGE_EXTENSION_TYPES[extension ?? ""] ?? declaredType);
+  return type === file.type
+    ? file
+    : new File([file], file.name, { type, lastModified: file.lastModified });
 }
 
 export async function compressVehicleImage(file: File): Promise<File> {
@@ -127,10 +147,14 @@ export async function uploadYardLogo(file: File): Promise<string> {
   return payload.url;
 }
 
-export async function uploadVehicleImages(files: File[]): Promise<string[]> {
+export async function uploadVehicleImages(
+  files: File[],
+  yardId?: string,
+): Promise<string[]> {
   if (files.length === 0) return [];
   const compressedFiles = await Promise.all(files.map(compressVehicleImage));
   const body = new FormData();
+  if (yardId) body.set("yardId", yardId);
   for (const file of compressedFiles) body.append("files", file);
 
   let response: Response;

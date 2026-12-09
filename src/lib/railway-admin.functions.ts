@@ -553,18 +553,38 @@ async function assertDealerWorker(
   dealerId: string,
   userId: string,
   allowedRoles: readonly WorkspaceRole[],
+  workerEmail?: string,
 ) {
+  const useCurrentSubscriptionFields = workerEmail !== undefined;
+  const canMatchOwnerEmail = Boolean(workerEmail && workerEmail !== "unknown");
   const rows = await transaction`
     select w.id, w.auth_user_id, w.email, w.workspace_role
     from workers w
     join dealers d on d.id = w.dealer_id
     where w.dealer_id = ${dealerId}
-      and w.auth_user_id = ${userId}
-      and w.is_active
-      and d.is_active
-      and d.subscription_status in ('trial', 'active')
-      and (coalesce(d.current_period_end, d.subscription_expires_at) > now()
-        or (d.subscription_status = 'active' and d.current_period_end is null))
+      and (
+        (w.auth_user_id = ${userId} and w.is_active)
+        or (
+          ${allowedRoles.includes("OWNER")}
+          and ${canMatchOwnerEmail}
+          and w.workspace_role = 'OWNER'
+          and lower(w.email) = lower(${workerEmail ?? ""})
+        )
+      )
+      and (
+        (
+          ${useCurrentSubscriptionFields}
+          and d.subscription_status in ('trial', 'active')
+          and (d.current_period_end is null or d.current_period_end > now())
+        )
+        or (
+          ${!useCurrentSubscriptionFields}
+          and d.is_active
+          and d.subscription_status in ('trial', 'active')
+          and (coalesce(d.current_period_end, d.subscription_expires_at) > now()
+            or (d.subscription_status = 'active' and d.current_period_end is null))
+        )
+      )
       and (
         (${allowedRoles.includes("OWNER")} and w.workspace_role = 'OWNER')
         or (${allowedRoles.includes("YARD_MANAGER")} and w.workspace_role = 'YARD_MANAGER')
@@ -577,7 +597,7 @@ async function assertDealerWorker(
     throw new Error("Unauthorized: active dealer membership required.");
   return rows[0] as {
     id: string;
-    auth_user_id: string;
+    auth_user_id: string | null;
     email: string;
     workspace_role: WorkspaceRole;
   };
@@ -588,19 +608,39 @@ async function resolveCurrentDealerId(
   userId: string,
   requestedDealerId?: string,
   allowedRoles: readonly WorkspaceRole[] = [],
+  workerEmail?: string,
 ): Promise<string> {
   if (requestedDealerId) return requestedDealerId;
 
+  const useCurrentSubscriptionFields = workerEmail !== undefined;
+  const canMatchOwnerEmail = Boolean(workerEmail && workerEmail !== "unknown");
   const [membership] = await transaction<{ dealer_id: string }[]>`
     select w.dealer_id
     from workers w
     join dealers d on d.id = w.dealer_id
-    where w.auth_user_id = ${userId}
-      and w.is_active
-      and d.is_active
-      and d.subscription_status in ('trial', 'active')
-      and (coalesce(d.current_period_end, d.subscription_expires_at) > now()
-        or (d.subscription_status = 'active' and d.current_period_end is null))
+    where (
+      (w.auth_user_id = ${userId} and w.is_active)
+      or (
+        ${allowedRoles.includes("OWNER")}
+        and ${canMatchOwnerEmail}
+        and w.workspace_role = 'OWNER'
+        and lower(w.email) = lower(${workerEmail ?? ""})
+      )
+    )
+      and (
+        (
+          ${useCurrentSubscriptionFields}
+          and d.subscription_status in ('trial', 'active')
+          and (d.current_period_end is null or d.current_period_end > now())
+        )
+        or (
+          ${!useCurrentSubscriptionFields}
+          and d.is_active
+          and d.subscription_status in ('trial', 'active')
+          and (coalesce(d.current_period_end, d.subscription_expires_at) > now()
+            or (d.subscription_status = 'active' and d.current_period_end is null))
+        )
+      )
       and (
         (${allowedRoles.includes("OWNER")} and w.workspace_role = 'OWNER')
         or (${allowedRoles.includes("YARD_MANAGER")} and w.workspace_role = 'YARD_MANAGER')
@@ -664,6 +704,8 @@ export const createCarWithImportCosts = createServerFn({ method: "POST" })
       const [dealer] = await transaction<
         {
           dealer_id: string;
+          worker_id: string | null;
+          worker_email: string | null;
           workspace_role: "OWNER" | "YARD_MANAGER";
           plan_tier: PlanTier;
           scheduled_plan_tier: PlanTier | null;
@@ -671,16 +713,23 @@ export const createCarWithImportCosts = createServerFn({ method: "POST" })
           current_period_end: string | null;
         }[]
       >`
-        select d.id as dealer_id, w.workspace_role, d.plan_tier,
-          d.scheduled_plan_tier, d.subscription_status,
+        select d.id as dealer_id, w.id as worker_id, w.email as worker_email,
+          w.workspace_role, d.plan_tier, d.scheduled_plan_tier, d.subscription_status,
           d.current_period_end::text
         from workers w
         join dealers d on d.id = w.dealer_id
-        where w.auth_user_id = ${actor.userId}
-          and w.is_active
-          and w.workspace_role in ('OWNER', 'YARD_MANAGER')
+        where (
+          (w.auth_user_id = ${actor.userId} and w.is_active
+            and w.workspace_role in ('OWNER', 'YARD_MANAGER'))
+          or (
+            ${actor.workerEmail !== "unknown"}
+            and w.workspace_role = 'OWNER'
+            and lower(w.email) = lower(${actor.workerEmail})
+          )
+        )
           and (${data.dealerId ?? null}::uuid is null or d.id = ${data.dealerId ?? null})
-        order by (d.subscription_status in ('trial', 'active')
+        order by (w.auth_user_id = ${actor.userId}) desc nulls last,
+          (d.subscription_status in ('trial', 'active')
           and (d.current_period_end is null or d.current_period_end > now())) desc,
           w.created_at asc
         limit 1
@@ -689,6 +738,13 @@ export const createCarWithImportCosts = createServerFn({ method: "POST" })
       if (!dealer)
         throw new Error("Unauthorized: active dealer membership required.");
       const dealerId = dealer.dealer_id;
+      const actorId = dealer.worker_id ?? actor.userId;
+      const actorRole = dealer.workspace_role ?? "OWNER";
+      const worker = {
+        id: actorId,
+        role: actorRole,
+        email: dealer.worker_email ?? actor.workerEmail,
+      };
       const currentPeriodIsValid =
         !dealer.current_period_end ||
         new Date(dealer.current_period_end) > new Date();
@@ -815,11 +871,15 @@ export const updateDealerCar = createServerFn({ method: "POST" })
         actor.userId,
         data.dealerId,
         ["OWNER", "YARD_MANAGER", "SALESPERSON"],
+        actor.workerEmail,
       );
-      await assertDealerWorker(transaction, dealerId, actor.userId, [
-        "OWNER",
-        "YARD_MANAGER",
-      ]);
+      await assertDealerWorker(
+        transaction,
+        dealerId,
+        actor.userId,
+        ["OWNER", "YARD_MANAGER"],
+        actor.workerEmail,
+      );
 
       const [dealerPlan] = await transaction<
         { plan_tier: PlanTier; scheduled_plan_tier: PlanTier | null }[]
@@ -1164,11 +1224,15 @@ export const moveVehicleStage = createServerFn({ method: "POST" })
         actor.userId,
         undefined,
         ["OWNER", "YARD_MANAGER"],
+        actor.workerEmail,
       );
-      await assertDealerWorker(transaction, yardId, actor.userId, [
-        "OWNER",
-        "YARD_MANAGER",
-      ]);
+      await assertDealerWorker(
+        transaction,
+        yardId,
+        actor.userId,
+        ["OWNER", "YARD_MANAGER"],
+        actor.workerEmail,
+      );
       const stage = await requireYardStage(transaction, yardId, data.stageId);
       const [car] = await transaction<{ id: string }[]>`
         update cars
@@ -1201,11 +1265,15 @@ export const deleteDealerVehicle = createServerFn({ method: "POST" })
         actor.userId,
         undefined,
         ["OWNER", "YARD_MANAGER"],
+        actor.workerEmail,
       );
-      await assertDealerWorker(transaction, yardId, actor.userId, [
-        "OWNER",
-        "YARD_MANAGER",
-      ]);
+      await assertDealerWorker(
+        transaction,
+        yardId,
+        actor.userId,
+        ["OWNER", "YARD_MANAGER"],
+        actor.workerEmail,
+      );
       // Soft delete: completed sales, commissions and deposits keep their vehicle record.
       const [car] = await transaction<{ id: string }[]>`
         update cars
@@ -1235,11 +1303,15 @@ export const deleteVehicleImageUploads = createServerFn({ method: "POST" })
         actor.userId,
         undefined,
         ["OWNER", "YARD_MANAGER", "SALESPERSON"],
+        actor.workerEmail,
       );
-      await assertDealerWorker(transaction, dealerId, actor.userId, [
-        "OWNER",
-        "YARD_MANAGER",
-      ]);
+      await assertDealerWorker(
+        transaction,
+        dealerId,
+        actor.userId,
+        ["OWNER", "YARD_MANAGER"],
+        actor.workerEmail,
+      );
 
       const removed = await transaction<{ id: string }[]>`
         delete from vehicle_images

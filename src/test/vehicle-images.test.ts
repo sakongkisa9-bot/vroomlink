@@ -1,11 +1,38 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { uploadVehicleImages, vehicleImageIdFromUrl } from "@/lib/vehicle-images";
+import {
+  compressVehicleImage,
+  isVehicleImageFile,
+  uploadVehicleImages,
+  vehicleImageIdFromUrl,
+} from "@/lib/vehicle-images";
 
 const imageId = "a0f1b2c3-d4e5-4789-a123-123456789abc";
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Railway vehicle images", () => {
+  it("accepts mobile image MIME variants and supported filename extensions", () => {
+    expect(isVehicleImageFile(new File(["x"], "31671.JPG"))).toBe(true);
+    expect(
+      isVehicleImageFile(new File(["x"], "photo.bin", { type: "image/jpg" })),
+    ).toBe(true);
+    expect(isVehicleImageFile(new File(["x"], "photo.txt"))).toBe(false);
+  });
+
+  it("falls back to the original mobile JPG when bitmap decoding fails", async () => {
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi.fn().mockRejectedValue(new Error("Unsupported image decoder")),
+    );
+    const file = new File(["raw image"], "31671.jpg");
+
+    const result = await compressVehicleImage(file);
+
+    expect(result.name).toBe(file.name);
+    expect(result.type).toBe("image/jpeg");
+    expect(result.size).toBe(file.size);
+  });
+
   it("accepts only local image URLs with a UUID", () => {
     expect(vehicleImageIdFromUrl(`/api/vehicle-images/${imageId}`)).toBe(imageId);
     expect(vehicleImageIdFromUrl(`/api/vehicle-images/${imageId}?other=1`)).toBeNull();
