@@ -565,10 +565,16 @@ async function assertDealerWorker(
       and (
         (w.auth_user_id = ${userId} and w.is_active)
         or (
-          ${allowedRoles.includes("OWNER")}
-          and ${canMatchOwnerEmail}
-          and w.workspace_role = 'OWNER'
+          ${canMatchOwnerEmail}
           and lower(w.email) = lower(${workerEmail ?? ""})
+          and (
+            (${allowedRoles.includes("OWNER")} and w.workspace_role = 'OWNER')
+            or (
+              ${allowedRoles.includes("YARD_MANAGER")}
+              and w.workspace_role = 'YARD_MANAGER'
+              and w.is_active
+            )
+          )
         )
       )
       and (
@@ -621,10 +627,16 @@ async function resolveCurrentDealerId(
     where (
       (w.auth_user_id = ${userId} and w.is_active)
       or (
-        ${allowedRoles.includes("OWNER")}
-        and ${canMatchOwnerEmail}
-        and w.workspace_role = 'OWNER'
+        ${canMatchOwnerEmail}
         and lower(w.email) = lower(${workerEmail ?? ""})
+        and (
+          (${allowedRoles.includes("OWNER")} and w.workspace_role = 'OWNER')
+          or (
+            ${allowedRoles.includes("YARD_MANAGER")}
+            and w.workspace_role = 'YARD_MANAGER'
+            and w.is_active
+          )
+        )
       )
     )
       and (
@@ -723,8 +735,11 @@ export const createCarWithImportCosts = createServerFn({ method: "POST" })
             and w.workspace_role in ('OWNER', 'YARD_MANAGER'))
           or (
             ${actor.workerEmail !== "unknown"}
-            and w.workspace_role = 'OWNER'
             and lower(w.email) = lower(${actor.workerEmail})
+            and (
+              w.workspace_role = 'OWNER'
+              or (w.workspace_role = 'YARD_MANAGER' and w.is_active)
+            )
           )
         )
           and (${data.dealerId ?? null}::uuid is null or d.id = ${data.dealerId ?? null})

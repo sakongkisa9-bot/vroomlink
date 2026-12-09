@@ -32,6 +32,21 @@ function matchesImageSignature(type: string, bytes: Uint8Array): boolean {
   return text(0, 4) === "RIFF" && text(8, 12) === "WEBP";
 }
 
+function supportedImageType(file: File, bytes: Uint8Array): string | null {
+  const declaredType = file.type.toLowerCase();
+  const hasSupportedExtension = /\.(jpg|jpeg|png|webp)$/i.test(file.name);
+  if (
+    !isVehicleImageContentType(declaredType) &&
+    declaredType !== "image/jpg" &&
+    !hasSupportedExtension
+  )
+    return null;
+
+  for (const type of ["image/jpeg", "image/png", "image/webp"])
+    if (matchesImageSignature(type, bytes)) return type;
+  return null;
+}
+
 // Behind Railway's proxy request.url is the internal http origin, so the configured public origin must also be accepted.
 function isSameSiteUpload(request: Request): boolean {
   const origin = request.headers.get("origin");
@@ -69,21 +84,19 @@ async function uploadImages({ request }: { request: Request }) {
 
   const prepared: { type: string; bytes: Buffer }[] = [];
   for (const file of files) {
-    if (
-      !isVehicleImageContentType(file.type) ||
-      file.size > VEHICLE_IMAGE_MAX_BYTES
-    )
+    if (file.size > VEHICLE_IMAGE_MAX_BYTES)
       return json(
         { error: `${file.name} must be JPEG, PNG, or WebP and at most 10 MB.` },
         400,
       );
     const bytes = Buffer.from(await file.arrayBuffer());
-    if (!matchesImageSignature(file.type, bytes))
+    const type = supportedImageType(file, bytes);
+    if (!type)
       return json(
-        { error: `${file.name} is not a valid ${file.type} image.` },
+        { error: `${file.name} is not a valid JPEG, PNG, or WebP image.` },
         400,
       );
-    prepared.push({ type: file.type, bytes });
+    prepared.push({ type, bytes });
   }
 
   try {
@@ -105,7 +118,10 @@ async function uploadImages({ request }: { request: Request }) {
             (w.auth_user_id = ${session.user.id} and w.is_active
               and w.workspace_role in ('OWNER', 'YARD_MANAGER', 'SALESPERSON'))
             or (
-              w.workspace_role = 'OWNER'
+              (
+                w.workspace_role = 'OWNER'
+                or (w.workspace_role = 'YARD_MANAGER' and w.is_active)
+              )
               and lower(w.email) = lower(${session.user.email})
             )
           )

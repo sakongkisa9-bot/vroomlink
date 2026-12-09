@@ -52,16 +52,18 @@ async function canvasBlob(
 }
 
 async function readOriginalImage(file: File): Promise<File> {
-  if (file.size > VEHICLE_IMAGE_MAX_BYTES || !isVehicleImageFile(file))
-    throw new Error(`Could not read ${file.name} as an image.`);
+  if (file.size > VEHICLE_IMAGE_MAX_BYTES)
+    throw new Error(`${file.name} exceeds the 10 MB image limit.`);
+  if (!isVehicleImageFile(file))
+    throw new Error("Choose a supported vehicle image.");
 
   await new Promise<void>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve();
     reader.onerror = () =>
-      reject(new Error(`Could not read ${file.name} as an image.`));
+      reject(new Error(`The selected image file could not be accessed.`));
     reader.onabort = () =>
-      reject(new Error(`Could not read ${file.name} as an image.`));
+      reject(new Error(`The selected image file could not be accessed.`));
     reader.readAsDataURL(file);
   });
   const declaredType = file.type.toLowerCase();

@@ -46,8 +46,11 @@ export async function assertLogbookWorker(
         (w.auth_user_id = ${userId} and w.is_active)
         or (
           ${canMatchOwnerEmail}
-          and w.workspace_role = 'OWNER'
           and lower(w.email) = lower(${userEmail ?? ""})
+          and (
+            w.workspace_role = 'OWNER'
+            or (w.workspace_role = 'YARD_MANAGER' and w.is_active)
+          )
         )
       )
       and d.subscription_status in ('trial', 'active')
