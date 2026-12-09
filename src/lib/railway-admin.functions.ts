@@ -867,13 +867,15 @@ export const updateDealerCar = createServerFn({ method: "POST" })
       );
     const actor = principal(context);
     return withRailwayTransaction(actor, async (transaction) => {
-      const dealerId = await resolveCurrentDealerId(
-        transaction,
-        actor.userId,
-        data.dealerId,
-        ["OWNER", "YARD_MANAGER", "SALESPERSON"],
-        actor.workerEmail,
-      );
+      const [vehicleYard] = await transaction<{ dealer_id: string }[]>`
+        select dealer_id from cars
+        where id = ${data.carId} and deleted_at is null
+      `;
+      if (!vehicleYard)
+        throw new Error("Vehicle not found in your yard.");
+      const dealerId = vehicleYard.dealer_id;
+      if (data.dealerId && data.dealerId !== dealerId)
+        throw new Error("Vehicle not found in your yard.");
       await assertDealerWorker(
         transaction,
         dealerId,
@@ -921,40 +923,40 @@ export const updateDealerCar = createServerFn({ method: "POST" })
         update cars
         set brand = ${data.brand},
           model = ${data.model},
-          chassis_number = ${data.chassisNumber},
-                    registration_number = ${data.registrationNumber},
+          chassis_number = ${data.chassisNumber}::text,
+          registration_number = ${data.registrationNumber}::text,
           selling_price = ${data.sellingPrice},
           stage_id = ${stage.id},
           is_published = ${stage.is_public},
           year = ${data.year},
           mileage_km = ${data.mileageKm},
-          engine_cc = ${data.engineCc},
+          engine_cc = ${data.engineCc}::integer,
           transmission = ${data.transmission},
           fuel = ${data.fuel},
-          color = ${data.color},
-          body_type = ${data.bodyType},
-          drive = ${data.drive},
+          color = ${data.color}::text,
+          body_type = ${data.bodyType}::text,
+          drive = ${data.drive}::text,
           booking_deposit_ksh = ${data.bookingDepositKsh},
-          eta_date = ${data.etaDate},
+          eta_date = ${data.etaDate}::date,
           images = ${data.images},
-          video_url = ${data.videoUrl},
-          description = ${data.description},
-          bay_location = ${data.bayLocation},
-          source_country = ${data.sourceCountry},
-          source_seller = ${data.sourceSeller},
-          title_status = ${data.titleStatus},
-          logbook_number = ${data.logbookNumber},
-          logbook_file_url = ${data.logbookFileUrl},
+          video_url = ${data.videoUrl}::text,
+          description = ${data.description}::text,
+          bay_location = ${data.bayLocation}::text,
+          source_country = ${data.sourceCountry}::text,
+          source_seller = ${data.sourceSeller}::text,
+          title_status = ${data.titleStatus}::text,
+          logbook_number = ${data.logbookNumber}::text,
+          logbook_file_url = ${data.logbookFileUrl}::text,
           logbook_uploaded_at = case
-            when ${data.logbookFileUrl} is distinct from logbook_file_url
-              then case when ${data.logbookFileUrl} is null then null else now() end
+            when ${data.logbookFileUrl}::text is distinct from logbook_file_url
+              then case when ${data.logbookFileUrl}::text is null then null else now() end
             else logbook_uploaded_at
           end,
-          import_entry_number = ${data.importEntryNumber},
-          condition_grade = ${data.conditionGrade},
-          accident_history = ${data.accidentHistory},
-          service_history = ${data.serviceHistory},
-          inspection_notes = ${data.inspectionNotes},
+          import_entry_number = ${data.importEntryNumber}::text,
+          condition_grade = ${data.conditionGrade}::text,
+          accident_history = ${data.accidentHistory}::text,
+          service_history = ${data.serviceHistory}::text,
+          inspection_notes = ${data.inspectionNotes}::text,
           updated_at = now()
         where id = ${data.carId}
           and dealer_id = ${dealerId}
