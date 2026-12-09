@@ -17,3 +17,23 @@ export function MaintenanceScreen() {
     </div>
   );
 }
+
+export function YardMaintenanceScreen({ yardName }: { yardName: string }) {
+  return (
+    <main className="flex min-h-screen items-center justify-center bg-muted/30 px-6">
+      <section
+        role="status"
+        className="mx-auto max-w-2xl rounded-2xl border bg-card p-8 text-center shadow-sm"
+      >
+        <p className="text-xs font-bold uppercase tracking-[0.18em] text-primary">
+          {yardName}
+        </p>
+        <h1 className="mt-3 text-2xl font-bold">Scheduled Maintenance</h1>
+        <p className="mt-3 text-base leading-7 text-muted-foreground">
+          Our technical team is currently performing scheduled maintenance and
+          updates on your yard workspace. We&apos;ll be back shortly.
+        </p>
+      </section>
+    </main>
+  );
+}

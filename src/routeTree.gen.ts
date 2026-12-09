@@ -21,6 +21,7 @@ import { Route as ApiLogbooksRouteImport } from './routes/api.logbooks'
 import { Route as ApiVehicleImagesRouteImport } from './routes/api.vehicle-images'
 import { Route as ApiYardLogoRouteImport } from './routes/api.yard-logo'
 import { Route as CarsIdRouteImport } from './routes/cars.$id'
+import { Route as HandoverTokenRouteImport } from './routes/handover.$token'
 import { Route as YSlugRouteImport } from './routes/y.$slug'
 import { Route as YardSlugRouteImport } from './routes/yard.$slug'
 import { Route as ApiAuthSplatRouteImport } from './routes/api.auth.$'
@@ -32,6 +33,10 @@ import { Route as YSlugIndexRouteImport } from './routes/y.$slug.index'
 import { Route as YSlugRoleRouteImport } from './routes/y.$slug.$role'
 import { Route as ApiBillingMpesaStkpushRouteImport } from './routes/api.billing.mpesa.stkpush'
 import { Route as ApiBillingPaystackInitializeRouteImport } from './routes/api.billing.paystack.initialize'
+import { Route as ApiHandoverTokenLogbookRouteImport } from './routes/api.handover.$token.logbook'
+import { Route as ApiHandoverTokenVerifyRouteImport } from './routes/api.handover.$token.verify'
+import { Route as ApiSalesIdLogbookReleaseRouteImport } from './routes/api.sales.$id.logbook-release'
+import { Route as ApiSalesIdLogbookTransferRouteImport } from './routes/api.sales.$id.logbook-transfer'
 import { Route as ApiVehiclesIdLogbookRequestOtpRouteImport } from './routes/api.vehicles.$id.logbook.request-otp'
 import { Route as ApiVehiclesIdLogbookVerifyOtpRouteImport } from './routes/api.vehicles.$id.logbook.verify-otp'
 
@@ -95,6 +100,11 @@ const CarsIdRoute = CarsIdRouteImport.update({
   path: '/cars/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const HandoverTokenRoute = HandoverTokenRouteImport.update({
+  id: '/handover/$token',
+  path: '/handover/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const YSlugRoute = YSlugRouteImport.update({
   id: '/y/$slug',
   path: '/y/$slug',
@@ -151,6 +161,28 @@ const ApiBillingPaystackInitializeRoute =
     path: '/api/billing/paystack/initialize',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiHandoverTokenLogbookRoute = ApiHandoverTokenLogbookRouteImport.update({
+  id: '/api/handover/$token/logbook',
+  path: '/api/handover/$token/logbook',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiHandoverTokenVerifyRoute = ApiHandoverTokenVerifyRouteImport.update({
+  id: '/api/handover/$token/verify',
+  path: '/api/handover/$token/verify',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiSalesIdLogbookReleaseRoute =
+  ApiSalesIdLogbookReleaseRouteImport.update({
+    id: '/api/sales/$id/logbook-release',
+    path: '/api/sales/$id/logbook-release',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiSalesIdLogbookTransferRoute =
+  ApiSalesIdLogbookTransferRouteImport.update({
+    id: '/api/sales/$id/logbook-transfer',
+    path: '/api/sales/$id/logbook-transfer',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiVehiclesIdLogbookRequestOtpRoute =
   ApiVehiclesIdLogbookRequestOtpRouteImport.update({
     id: '/api/vehicles/$id/logbook/request-otp',
@@ -177,6 +209,7 @@ export interface FileRoutesByFullPath {
   '/api/vehicle-images': typeof ApiVehicleImagesRouteWithChildren
   '/api/yard-logo': typeof ApiYardLogoRoute
   '/cars/$id': typeof CarsIdRoute
+  '/handover/$token': typeof HandoverTokenRoute
   '/y/$slug': typeof YSlugRouteWithChildren
   '/yard/$slug': typeof YardSlugRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
@@ -188,6 +221,10 @@ export interface FileRoutesByFullPath {
   '/y/$slug/': typeof YSlugIndexRoute
   '/api/billing/mpesa/stkpush': typeof ApiBillingMpesaStkpushRoute
   '/api/billing/paystack/initialize': typeof ApiBillingPaystackInitializeRoute
+  '/api/handover/$token/logbook': typeof ApiHandoverTokenLogbookRoute
+  '/api/handover/$token/verify': typeof ApiHandoverTokenVerifyRoute
+  '/api/sales/$id/logbook-release': typeof ApiSalesIdLogbookReleaseRoute
+  '/api/sales/$id/logbook-transfer': typeof ApiSalesIdLogbookTransferRoute
   '/api/vehicles/$id/logbook/request-otp': typeof ApiVehiclesIdLogbookRequestOtpRoute
   '/api/vehicles/$id/logbook/verify-otp': typeof ApiVehiclesIdLogbookVerifyOtpRoute
 }
@@ -204,6 +241,7 @@ export interface FileRoutesByTo {
   '/api/vehicle-images': typeof ApiVehicleImagesRouteWithChildren
   '/api/yard-logo': typeof ApiYardLogoRoute
   '/cars/$id': typeof CarsIdRoute
+  '/handover/$token': typeof HandoverTokenRoute
   '/yard/$slug': typeof YardSlugRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/logbooks/$id': typeof ApiLogbooksIdRoute
@@ -214,6 +252,10 @@ export interface FileRoutesByTo {
   '/y/$slug': typeof YSlugIndexRoute
   '/api/billing/mpesa/stkpush': typeof ApiBillingMpesaStkpushRoute
   '/api/billing/paystack/initialize': typeof ApiBillingPaystackInitializeRoute
+  '/api/handover/$token/logbook': typeof ApiHandoverTokenLogbookRoute
+  '/api/handover/$token/verify': typeof ApiHandoverTokenVerifyRoute
+  '/api/sales/$id/logbook-release': typeof ApiSalesIdLogbookReleaseRoute
+  '/api/sales/$id/logbook-transfer': typeof ApiSalesIdLogbookTransferRoute
   '/api/vehicles/$id/logbook/request-otp': typeof ApiVehiclesIdLogbookRequestOtpRoute
   '/api/vehicles/$id/logbook/verify-otp': typeof ApiVehiclesIdLogbookVerifyOtpRoute
 }
@@ -231,6 +273,7 @@ export interface FileRoutesById {
   '/api/vehicle-images': typeof ApiVehicleImagesRouteWithChildren
   '/api/yard-logo': typeof ApiYardLogoRoute
   '/cars/$id': typeof CarsIdRoute
+  '/handover/$token': typeof HandoverTokenRoute
   '/y/$slug': typeof YSlugRouteWithChildren
   '/yard/$slug': typeof YardSlugRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
@@ -242,6 +285,10 @@ export interface FileRoutesById {
   '/y/$slug/': typeof YSlugIndexRoute
   '/api/billing/mpesa/stkpush': typeof ApiBillingMpesaStkpushRoute
   '/api/billing/paystack/initialize': typeof ApiBillingPaystackInitializeRoute
+  '/api/handover/$token/logbook': typeof ApiHandoverTokenLogbookRoute
+  '/api/handover/$token/verify': typeof ApiHandoverTokenVerifyRoute
+  '/api/sales/$id/logbook-release': typeof ApiSalesIdLogbookReleaseRoute
+  '/api/sales/$id/logbook-transfer': typeof ApiSalesIdLogbookTransferRoute
   '/api/vehicles/$id/logbook/request-otp': typeof ApiVehiclesIdLogbookRequestOtpRoute
   '/api/vehicles/$id/logbook/verify-otp': typeof ApiVehiclesIdLogbookVerifyOtpRoute
 }
@@ -260,6 +307,7 @@ export interface FileRouteTypes {
     | '/api/vehicle-images'
     | '/api/yard-logo'
     | '/cars/$id'
+    | '/handover/$token'
     | '/y/$slug'
     | '/yard/$slug'
     | '/api/auth/$'
@@ -271,6 +319,10 @@ export interface FileRouteTypes {
     | '/y/$slug/'
     | '/api/billing/mpesa/stkpush'
     | '/api/billing/paystack/initialize'
+    | '/api/handover/$token/logbook'
+    | '/api/handover/$token/verify'
+    | '/api/sales/$id/logbook-release'
+    | '/api/sales/$id/logbook-transfer'
     | '/api/vehicles/$id/logbook/request-otp'
     | '/api/vehicles/$id/logbook/verify-otp'
   fileRoutesByTo: FileRoutesByTo
@@ -287,6 +339,7 @@ export interface FileRouteTypes {
     | '/api/vehicle-images'
     | '/api/yard-logo'
     | '/cars/$id'
+    | '/handover/$token'
     | '/yard/$slug'
     | '/api/auth/$'
     | '/api/logbooks/$id'
@@ -297,6 +350,10 @@ export interface FileRouteTypes {
     | '/y/$slug'
     | '/api/billing/mpesa/stkpush'
     | '/api/billing/paystack/initialize'
+    | '/api/handover/$token/logbook'
+    | '/api/handover/$token/verify'
+    | '/api/sales/$id/logbook-release'
+    | '/api/sales/$id/logbook-transfer'
     | '/api/vehicles/$id/logbook/request-otp'
     | '/api/vehicles/$id/logbook/verify-otp'
   id:
@@ -313,6 +370,7 @@ export interface FileRouteTypes {
     | '/api/vehicle-images'
     | '/api/yard-logo'
     | '/cars/$id'
+    | '/handover/$token'
     | '/y/$slug'
     | '/yard/$slug'
     | '/api/auth/$'
@@ -324,6 +382,10 @@ export interface FileRouteTypes {
     | '/y/$slug/'
     | '/api/billing/mpesa/stkpush'
     | '/api/billing/paystack/initialize'
+    | '/api/handover/$token/logbook'
+    | '/api/handover/$token/verify'
+    | '/api/sales/$id/logbook-release'
+    | '/api/sales/$id/logbook-transfer'
     | '/api/vehicles/$id/logbook/request-otp'
     | '/api/vehicles/$id/logbook/verify-otp'
   fileRoutesById: FileRoutesById
@@ -341,6 +403,7 @@ export interface RootRouteChildren {
   ApiVehicleImagesRoute: typeof ApiVehicleImagesRouteWithChildren
   ApiYardLogoRoute: typeof ApiYardLogoRoute
   CarsIdRoute: typeof CarsIdRoute
+  HandoverTokenRoute: typeof HandoverTokenRoute
   YSlugRoute: typeof YSlugRouteWithChildren
   YardSlugRoute: typeof YardSlugRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
@@ -348,6 +411,10 @@ export interface RootRouteChildren {
   ApiWebhooksPaystackRoute: typeof ApiWebhooksPaystackRoute
   ApiBillingMpesaStkpushRoute: typeof ApiBillingMpesaStkpushRoute
   ApiBillingPaystackInitializeRoute: typeof ApiBillingPaystackInitializeRoute
+  ApiHandoverTokenLogbookRoute: typeof ApiHandoverTokenLogbookRoute
+  ApiHandoverTokenVerifyRoute: typeof ApiHandoverTokenVerifyRoute
+  ApiSalesIdLogbookReleaseRoute: typeof ApiSalesIdLogbookReleaseRoute
+  ApiSalesIdLogbookTransferRoute: typeof ApiSalesIdLogbookTransferRoute
   ApiVehiclesIdLogbookRequestOtpRoute: typeof ApiVehiclesIdLogbookRequestOtpRoute
   ApiVehiclesIdLogbookVerifyOtpRoute: typeof ApiVehiclesIdLogbookVerifyOtpRoute
 }
@@ -438,6 +505,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof CarsIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/handover/$token': {
+      id: '/handover/$token'
+      path: '/handover/$token'
+      fullPath: '/handover/$token'
+      preLoaderRoute: typeof HandoverTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/y/$slug': {
       id: '/y/$slug'
       path: '/y/$slug'
@@ -515,6 +589,34 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiBillingPaystackInitializeRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/handover/$token/logbook': {
+      id: '/api/handover/$token/logbook'
+      path: '/api/handover/$token/logbook'
+      fullPath: '/api/handover/$token/logbook'
+      preLoaderRoute: typeof ApiHandoverTokenLogbookRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/handover/$token/verify': {
+      id: '/api/handover/$token/verify'
+      path: '/api/handover/$token/verify'
+      fullPath: '/api/handover/$token/verify'
+      preLoaderRoute: typeof ApiHandoverTokenVerifyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/sales/$id/logbook-release': {
+      id: '/api/sales/$id/logbook-release'
+      path: '/api/sales/$id/logbook-release'
+      fullPath: '/api/sales/$id/logbook-release'
+      preLoaderRoute: typeof ApiSalesIdLogbookReleaseRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/sales/$id/logbook-transfer': {
+      id: '/api/sales/$id/logbook-transfer'
+      path: '/api/sales/$id/logbook-transfer'
+      fullPath: '/api/sales/$id/logbook-transfer'
+      preLoaderRoute: typeof ApiSalesIdLogbookTransferRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/vehicles/$id/logbook/request-otp': {
       id: '/api/vehicles/$id/logbook/request-otp'
       path: '/api/vehicles/$id/logbook/request-otp'
@@ -580,6 +682,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiVehicleImagesRoute: ApiVehicleImagesRouteWithChildren,
   ApiYardLogoRoute: ApiYardLogoRoute,
   CarsIdRoute: CarsIdRoute,
+  HandoverTokenRoute: HandoverTokenRoute,
   YSlugRoute: YSlugRouteWithChildren,
   YardSlugRoute: YardSlugRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
@@ -587,6 +690,10 @@ const rootRouteChildren: RootRouteChildren = {
   ApiWebhooksPaystackRoute: ApiWebhooksPaystackRoute,
   ApiBillingMpesaStkpushRoute: ApiBillingMpesaStkpushRoute,
   ApiBillingPaystackInitializeRoute: ApiBillingPaystackInitializeRoute,
+  ApiHandoverTokenLogbookRoute: ApiHandoverTokenLogbookRoute,
+  ApiHandoverTokenVerifyRoute: ApiHandoverTokenVerifyRoute,
+  ApiSalesIdLogbookReleaseRoute: ApiSalesIdLogbookReleaseRoute,
+  ApiSalesIdLogbookTransferRoute: ApiSalesIdLogbookTransferRoute,
   ApiVehiclesIdLogbookRequestOtpRoute: ApiVehiclesIdLogbookRequestOtpRoute,
   ApiVehiclesIdLogbookVerifyOtpRoute: ApiVehiclesIdLogbookVerifyOtpRoute,
 }

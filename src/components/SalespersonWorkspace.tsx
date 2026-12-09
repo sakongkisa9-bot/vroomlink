@@ -3,6 +3,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { MetricCard, PortalShell } from "@/components/PortalShell";
 import { SubscriptionExpiredScreen } from "@/components/SubscriptionExpiredScreen";
+import { YardMaintenanceScreen } from "@/components/MaintenanceScreen";
 import { YardQrCodeButton } from "@/components/YardQrCodeButton";
 import {
   DealDialog,
@@ -291,6 +292,12 @@ export function SalespersonWorkspace({
   const [loading, setLoading] = useState(false);
   const [lockedYardName, setLockedYardName] = useState<string | null>(null);
   const [lockedYardSlug, setLockedYardSlug] = useState<string | null>(null);
+  const [lockedSubscriptionStatus, setLockedSubscriptionStatus] = useState<
+    string | null
+  >(null);
+  const [lockedShutdownReason, setLockedShutdownReason] = useState<
+    string | null
+  >(null);
   const [tab, setTab] = useState<Tab>("stock");
   const [draft, setDraft] = useState<DealDraft | null>(null);
 
@@ -308,17 +315,23 @@ export function SalespersonWorkspace({
         if (lockedYard) {
           setLockedYardName(lockedYard.yardName);
           setLockedYardSlug(lockedYard.slug);
+          setLockedSubscriptionStatus(lockedYard.subscriptionStatus);
+          setLockedShutdownReason(lockedYard.shutdownReason);
           setDashboard(null);
           return;
         }
         setLockedYardName(null);
         setLockedYardSlug(null);
+        setLockedSubscriptionStatus(null);
+        setLockedShutdownReason(null);
         setDashboard(await loadDashboard({ data: { yardId } }));
         if (showSuccess) toast.success("Live dealer records loaded.");
       } catch (error) {
         setDashboard(null);
         setLockedYardName(null);
         setLockedYardSlug(null);
+        setLockedSubscriptionStatus(null);
+        setLockedShutdownReason(null);
         console.error("Could not load salesperson workspace", error);
         toast.error(
           error instanceof Error
@@ -345,6 +358,11 @@ export function SalespersonWorkspace({
   ];
 
   if (lockedYardName) {
+    if (
+      lockedSubscriptionStatus === "suspended" &&
+      lockedShutdownReason !== "subscription_expired"
+    )
+      return <YardMaintenanceScreen yardName={lockedYardName} />;
     return (
       <SubscriptionExpiredScreen
         owner={false}

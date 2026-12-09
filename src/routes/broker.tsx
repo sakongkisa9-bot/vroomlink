@@ -13,6 +13,7 @@ import { Download, Eye } from "lucide-react";
 import { SiteHeader } from "@/components/SiteHeader";
 import { MetricCard, PortalShell } from "@/components/PortalShell";
 import { SubscriptionExpiredScreen } from "@/components/SubscriptionExpiredScreen";
+import { YardMaintenanceScreen } from "@/components/MaintenanceScreen";
 import { formatKsh } from "@/lib/format";
 import {
   getBrokerDashboard,
@@ -47,6 +48,12 @@ export function BrokerDashboard({ initialYardId }: { initialYardId?: string }) {
   const [loading, setLoading] = useState(false);
   const [lockedYardName, setLockedYardName] = useState<string | null>(null);
   const [lockedYardSlug, setLockedYardSlug] = useState<string | null>(null);
+  const [lockedSubscriptionStatus, setLockedSubscriptionStatus] = useState<
+    string | null
+  >(null);
+  const [lockedShutdownReason, setLockedShutdownReason] = useState<
+    string | null
+  >(null);
   const [submitting, setSubmitting] = useState(false);
   const [selectedCarId, setSelectedCarId] = useState("");
   const [selectedYardId, setSelectedYardId] = useState(initialYardId ?? "");
@@ -81,11 +88,15 @@ export function BrokerDashboard({ initialYardId }: { initialYardId?: string }) {
         if (lockedYard) {
           setLockedYardName(lockedYard.yardName);
           setLockedYardSlug(lockedYard.slug);
+          setLockedSubscriptionStatus(lockedYard.subscriptionStatus);
+          setLockedShutdownReason(lockedYard.shutdownReason);
           setDashboard(null);
           return;
         }
         setLockedYardName(null);
         setLockedYardSlug(null);
+        setLockedSubscriptionStatus(null);
+        setLockedShutdownReason(null);
         const result = await loadDashboard({
           data: { yardId: initialYardId || selectedYardId || undefined },
         });
@@ -109,6 +120,8 @@ export function BrokerDashboard({ initialYardId }: { initialYardId?: string }) {
         setDashboard(null);
         setLockedYardName(null);
         setLockedYardSlug(null);
+        setLockedSubscriptionStatus(null);
+        setLockedShutdownReason(null);
         console.error("Could not load broker dashboard", error);
         toast.error(
           error instanceof Error
@@ -335,6 +348,11 @@ export function BrokerDashboard({ initialYardId }: { initialYardId?: string }) {
   }
 
   if (lockedYardName) {
+    if (
+      lockedSubscriptionStatus === "suspended" &&
+      lockedShutdownReason !== "subscription_expired"
+    )
+      return <YardMaintenanceScreen yardName={lockedYardName} />;
     return (
       <SubscriptionExpiredScreen
         owner={false}

@@ -171,6 +171,14 @@ export function VehicleFormFields({
           />
         </Field>
         <Field label="Chassis number" wide>
+          <Field label="Registration number" wide>
+            <input
+              name="registrationNumber"
+              maxLength={40}
+              defaultValue={vehicle?.registration_number ?? ""}
+              className={inputClass}
+            />
+          </Field>
           <input
             name="chassisNumber"
             defaultValue={vehicle?.chassis_number ?? ""}

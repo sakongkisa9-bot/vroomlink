@@ -4,6 +4,7 @@ import { BrokerDashboard } from "@/routes/broker";
 import { DealerWorkspace } from "@/routes/dealer";
 import { SalespersonWorkspace } from "@/components/SalespersonWorkspace";
 import { SubscriptionExpiredScreen } from "@/components/SubscriptionExpiredScreen";
+import { YardMaintenanceScreen } from "@/components/MaintenanceScreen";
 import { resolveYardPortalAccess } from "@/lib/railway-admin.functions";
 
 const portalRoles = z.enum(["owner", "manager", "sales", "broker"]);
@@ -27,9 +28,20 @@ export const Route = createFileRoute("/y/$slug/$role")({
 
 function YardPortal() {
   const { slug } = Route.useParams();
-  const { dealerId, role, yardName, subscriptionLocked } =
-    Route.useLoaderData();
+  const {
+    dealerId,
+    role,
+    yardName,
+    subscriptionLocked,
+    subscriptionStatus,
+    shutdownReason,
+  } = Route.useLoaderData();
   if (subscriptionLocked) {
+    if (
+      subscriptionStatus === "suspended" &&
+      shutdownReason !== "subscription_expired"
+    )
+      return <YardMaintenanceScreen yardName={yardName} />;
     return (
       <SubscriptionExpiredScreen
         owner={role === "OWNER"}

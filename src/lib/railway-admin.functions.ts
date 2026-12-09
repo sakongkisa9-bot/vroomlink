@@ -11,7 +11,7 @@ import { getRailwayAuth } from "@/integrations/railway-auth.server";
 import { normalizeBrand } from "./brand";
 import type { DealPaymentMethod, DealStatus, LeadStatus } from "./deals";
 import { getRailwayClient, withRailwayTransaction } from "./railway.server";
-import { billingPlan, DEFAULT_PLAN_TIER, type PlanTier } from "./billing-plans";
+import { billingPlan, type PlanTier } from "./billing-plans";
 import { setResponseStatus } from "@tanstack/react-start/server";
 import { logbookFileIdFromUrl } from "./logbook";
 
@@ -39,6 +39,7 @@ const createCarSchema = z.object({
   brand: z.string().trim().min(1).max(80).transform(normalizeBrand),
   model: z.string().trim().min(1).max(120),
   chassisNumber: z.string().trim().min(1).max(100).nullable().optional(),
+  registrationNumber: z.string().trim().max(40).nullable().optional(),
   sellingPrice: money.positive(),
   stageId: uuid,
   year: z.number().int().min(1900).max(2100),
@@ -88,6 +89,7 @@ const updateCarSchema = z.object({
   brand: z.string().trim().min(1).max(80).transform(normalizeBrand),
   model: z.string().trim().min(1).max(120),
   chassisNumber: z.string().trim().min(1).max(100).nullable(),
+  registrationNumber: z.string().trim().max(40).nullable(),
   sellingPrice: money.positive(),
   stageId: uuid,
   year: z.number().int().min(1900).max(2100),
@@ -294,7 +296,7 @@ const partnershipRequestSchema = z.discriminatedUnion("requestType", [
     phone: phoneField,
     yardName: z.string().trim().min(2).max(120),
     location: z.string().trim().min(2).max(160),
-    preferredTier: z.enum(["standard_qr", "custom_domain"]),
+    selectedPlanTier: z.enum(["growth", "pro", "enterprise"]),
     notes: z.string().trim().max(1000).nullable().default(null),
   }),
   z.object({
@@ -316,7 +318,7 @@ const yardRegistrationSchema = z.object({
   phone: phoneField,
   yardName: z.string().trim().min(2).max(120),
   location: z.string().trim().min(2).max(160),
-  preferredTier: z.enum(["standard_qr", "custom_domain"]),
+  selectedPlanTier: z.enum(["growth", "pro", "enterprise"]),
   notes: z.string().trim().max(1000).nullable().default(null),
 });
 const partnershipRequestStatusSchema = z.object({
@@ -380,14 +382,67 @@ const createDealerSchema = z.object({
     .max(24)
     .regex(/^[+()\d\s-]+$/, "Enter a valid contact number."),
   ownerName: z.string().trim().min(2).max(160),
-  ownerEmail: z.string().trim().email().max(254),
+  ownerEmail: z
+    .string()
+    .trim()
+    .email()
+    .max(254)
+    .transform((value) => value.toLowerCase()),
   ownerTemporaryPassword: temporaryPassword.nullable().optional(),
+  planTier: z.enum(["growth", "pro", "enterprise"]),
+  subscriptionStatus: z.enum(["trial", "active", "suspended"]),
+  setupDepositPaidKes: z.number().int().nonnegative(),
   subscriptionExpiresAt: z
     .string()
     .datetime()
-    .refine((value) => new Date(value).getTime() > Date.now(), {
-      message: "Subscription expiry must be in the future.",
-    }),
+    .refine((value) => Number.isFinite(new Date(value).getTime())),
+  customDomain: customDomainSchema.shape.customDomain,
+  logoUrl: yardBrandingSchema.shape.logoUrl,
+  brandColor: z
+    .string()
+    .trim()
+    .regex(/^#[0-9a-f]{6}$/i),
+});
+const updateDealerSchema = z.object({
+  dealerId: z.string().trim().min(1),
+  showroomName: z.string().trim().min(2).max(120),
+  location: z.string().trim().min(2).max(160),
+  slug: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .min(2)
+    .max(80)
+    .regex(
+      /^[a-z0-9]+(?:-[a-z0-9]+)*$/,
+      "Use lowercase letters, numbers, and hyphens for the yard slug.",
+    ),
+  whatsappPhone: z
+    .string()
+    .trim()
+    .min(7)
+    .max(24)
+    .regex(/^[+()\d\s-]+$/, "Enter a valid contact number."),
+  ownerName: z.string().trim().min(2).max(160),
+  ownerEmail: z
+    .string()
+    .trim()
+    .email()
+    .max(254)
+    .transform((value) => value.toLowerCase()),
+  planTier: z.enum(["growth", "pro", "enterprise"]),
+  subscriptionStatus: z.enum(["trial", "active", "suspended"]),
+  setupDepositPaidKes: z.number().int().nonnegative(),
+  subscriptionExpiresAt: z
+    .string()
+    .datetime()
+    .refine((value) => Number.isFinite(new Date(value).getTime())),
+  customDomain: customDomainSchema.shape.customDomain,
+  logoUrl: yardBrandingSchema.shape.logoUrl,
+  brandColor: z
+    .string()
+    .trim()
+    .regex(/^#[0-9a-f]{6}$/i),
 });
 
 type AuthContext = {
@@ -506,12 +561,9 @@ async function assertDealerWorker(
       and w.auth_user_id = ${userId}
       and w.is_active
       and d.is_active
-      and (
-        (d.subscription_status in ('trial', 'active')
-          and coalesce(d.current_period_end, d.subscription_expires_at) > now())
-        or (d.subscription_status = 'past_due'
-          and coalesce(d.current_period_end, d.subscription_expires_at) > now() - interval '3 days')
-      )
+      and d.subscription_status in ('trial', 'active')
+      and (coalesce(d.current_period_end, d.subscription_expires_at) > now()
+        or (d.subscription_status = 'active' and d.current_period_end is null))
       and (
         (${allowedRoles.includes("OWNER")} and w.workspace_role = 'OWNER')
         or (${allowedRoles.includes("YARD_MANAGER")} and w.workspace_role = 'YARD_MANAGER')
@@ -545,12 +597,9 @@ async function resolveCurrentDealerId(
     where w.auth_user_id = ${userId}
       and w.is_active
       and d.is_active
-      and (
-        (d.subscription_status in ('trial', 'active')
-          and coalesce(d.current_period_end, d.subscription_expires_at) > now())
-        or (d.subscription_status = 'past_due'
-          and coalesce(d.current_period_end, d.subscription_expires_at) > now() - interval '3 days')
-      )
+      and d.subscription_status in ('trial', 'active')
+      and (coalesce(d.current_period_end, d.subscription_expires_at) > now()
+        or (d.subscription_status = 'active' and d.current_period_end is null))
       and (
         (${allowedRoles.includes("OWNER")} and w.workspace_role = 'OWNER')
         or (${allowedRoles.includes("YARD_MANAGER")} and w.workspace_role = 'YARD_MANAGER')
@@ -632,7 +681,10 @@ export const createCarWithImportCosts = createServerFn({ method: "POST" })
       >`
         select plan_tier, scheduled_plan_tier,
           is_active and subscription_status in ('trial', 'active')
-          and coalesce(current_period_end, subscription_expires_at) > now() as active
+          and (
+            coalesce(current_period_end, subscription_expires_at) > now()
+            or (subscription_status = 'active' and current_period_end is null)
+          ) as active
         from dealers where id = ${dealerId} for update
       `;
       if (!dealer?.active)
@@ -674,7 +726,8 @@ export const createCarWithImportCosts = createServerFn({ method: "POST" })
 
       const [car] = await transaction<{ id: string }[]>`
         insert into cars (
-          dealer_id, brand, model, chassis_number, selling_price, stage_id, is_published,
+          dealer_id, brand, model, chassis_number, registration_number,
+          selling_price, stage_id, is_published,
           year, mileage_km, engine_cc, transmission, fuel, color, body_type, drive,
           booking_deposit_ksh, eta_date, images, video_url, description, bay_location, source_country,
           source_seller, title_status, logbook_number, logbook_file_url,
@@ -682,6 +735,7 @@ export const createCarWithImportCosts = createServerFn({ method: "POST" })
           condition_grade, accident_history, service_history, inspection_notes
         ) values (
           ${dealerId}, ${data.brand}, ${data.model}, ${data.chassisNumber ?? null},
+          ${data.registrationNumber ?? null},
           ${data.sellingPrice}, ${stage.id}, ${stage.is_public}, ${data.year}, ${data.mileageKm},
           ${data.engineCc ?? null}, ${data.transmission}, ${data.fuel},
           ${data.color ?? null}, ${data.bodyType ?? null}, ${data.drive ?? null},
@@ -795,6 +849,7 @@ export const updateDealerCar = createServerFn({ method: "POST" })
         set brand = ${data.brand},
           model = ${data.model},
           chassis_number = ${data.chassisNumber},
+                    registration_number = ${data.registrationNumber},
           selling_price = ${data.sellingPrice},
           stage_id = ${stage.id},
           is_published = ${stage.is_public},
@@ -1228,7 +1283,8 @@ export const getBrokerDashboard = createServerFn({ method: "GET" })
           and w.workspace_role = 'BROKER'
           and d.is_active
           and d.subscription_status in ('trial', 'active')
-          and coalesce(d.current_period_end, d.subscription_expires_at) > now()
+          and (coalesce(d.current_period_end, d.subscription_expires_at) > now()
+            or (d.subscription_status = 'active' and d.current_period_end is null))
         order by d.showroom_name, d.slug
       `;
 
@@ -2511,6 +2567,7 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
           stage_name: string;
           bay_location: string | null;
           chassis_number: string | null;
+          registration_number: string | null;
           mileage_km: number;
           engine_cc: number | null;
           transmission: string;
@@ -2544,7 +2601,8 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
         }[]
       >`
       select c.id, c.brand, c.model, c.year, c.selling_price::text,
-        c.stage_id, s.name as stage_name, c.chassis_number, c.mileage_km, c.engine_cc,
+        c.stage_id, s.name as stage_name, c.chassis_number, c.registration_number,
+        c.mileage_km, c.engine_cc,
         c.transmission, c.fuel, c.color, c.body_type, c.drive,
         c.booking_deposit_ksh::text, c.eta_date::text, c.images,
         c.video_url, c.description,
@@ -2652,6 +2710,10 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
       const sales = await transaction<
         {
           id: string;
+          logbook_transfer_status:
+            "awaiting_clearance" | "ready_for_tims" | "transferred";
+          buyer_email: string | null;
+          buyer_phone: string | null;
           final_sale_price: string;
           commission_rate_percent: string;
           commission_amount: string;
@@ -2659,6 +2721,9 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
           brand: string;
           model: string;
           year: number;
+          chassis_number: string | null;
+          registration_number: string | null;
+          logbook_file_url: string | null;
           broker_name: string | null;
           broker_email: string | null;
           salesperson_name: string | null;
@@ -2668,8 +2733,10 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
           broker_commission_paid_at: string | null;
         }[]
       >`
-      select vs.id, vs.final_sale_price::text, vs.commission_rate_percent::text,
+      select vs.id, vs.logbook_transfer_status, vs.buyer_email, vs.buyer_phone,
+        vs.final_sale_price::text, vs.commission_rate_percent::text,
         vs.commission_amount::text, vs.sold_at::text, c.brand, c.model, c.year,
+        c.chassis_number, c.registration_number, c.logbook_file_url,
         w.full_name as broker_name, w.email as broker_email,
         sale_salesperson_name(vs.salesperson_worker_id, vs.yard_id) as salesperson_name,
         vs.salesperson_commission_rate_percent::text,
@@ -2825,17 +2892,19 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
                 vehicle_name: string;
                 downloaded_by_name: string;
                 downloaded_by_email: string;
-                downloaded_by_role: "OWNER" | "YARD_MANAGER";
+                downloaded_by_role: "OWNER" | "YARD_MANAGER" | "BUYER";
+                action_type:
+                  "original_download" | "verification_copy" | "buyer_release";
                 created_at: string;
               }[]
             >`
               select a.id, a.vehicle_id,
                 c.year::text || ' ' || c.brand || ' ' || c.model as vehicle_name,
-                coalesce(w.full_name, a.downloaded_by_user_id::text)
+                coalesce(w.full_name, a.downloaded_by_email, 'Buyer')
                   as downloaded_by_name,
-                coalesce(w.email, a.downloaded_by_user_id::text)
+                coalesce(w.email, a.downloaded_by_email, '')
                   as downloaded_by_email,
-                a.downloaded_by_role, a.created_at::text
+                a.downloaded_by_role, a.action_type, a.created_at::text
               from document_audit_logs a
               join cars c on c.id = a.vehicle_id and c.dealer_id = a.yard_id
               left join workers w
@@ -2931,11 +3000,11 @@ export const submitPartnershipRequest = createServerFn({ method: "POST" })
     return withRailwayTransaction({}, async (transaction) => {
       await transaction`
         insert into partnership_requests (
-          request_type, full_name, email, phone, yard_name, location,
-          preferred_tier, notes
+          request_type, full_name, contact_name, email, phone, yard_name, location,
+          preferred_tier, selected_plan_tier, notes
         ) values (
-          ${data.requestType}, ${data.fullName}, ${data.email}, ${data.phone},
-          null, ${data.location}, null, ${data.notes}
+          ${data.requestType}, ${data.fullName}, ${data.fullName}, ${data.email},
+          ${data.phone}, null, ${data.location}, null, null, ${data.notes}
         )
       `;
       return { submitted: true };
@@ -2959,12 +3028,12 @@ export const submitYardRegistration = createServerFn({ method: "POST" })
       async (transaction) => {
         await transaction`
           insert into partnership_requests (
-            request_type, full_name, email, phone, yard_name, location,
-            preferred_tier, notes
+            request_type, full_name, contact_name, email, phone, yard_name, location,
+            preferred_tier, selected_plan_tier, notes
           ) values (
-            'yard_registration', ${data.fullName}, ${email}, ${data.phone},
-            ${data.yardName}, ${data.location}, ${data.preferredTier},
-            ${data.notes}
+            'yard_registration', ${data.fullName}, ${data.fullName}, ${email},
+            ${data.phone}, ${data.yardName}, ${data.location}, null,
+            ${data.selectedPlanTier}, ${data.notes}
           )
         `;
         return { submitted: true };
@@ -3004,9 +3073,12 @@ export const resolveAuthenticatedPortalAccess = createServerFn({
           slug: string;
           workspace_role: WorkspaceRole;
           subscription_locked: boolean;
+          subscription_status: string;
+          shutdown_reason: string;
         }[]
       >`
-        select dealer_id, yard_name, slug, workspace_role, subscription_locked
+        select dealer_id, yard_name, slug, workspace_role, subscription_locked,
+          subscription_status, shutdown_reason
         from current_yard_portals()
         order by yard_name, slug, workspace_role
       `;
@@ -3028,6 +3100,8 @@ export const resolveAuthenticatedPortalAccess = createServerFn({
           slug: yard.slug,
           role: yard.workspace_role,
           subscriptionLocked: yard.subscription_locked,
+          subscriptionStatus: yard.subscription_status,
+          shutdownReason: yard.shutdown_reason,
         })),
         isDeveloper: Boolean(platformAdmin),
         applicationStatus: application?.status ?? null,
@@ -3056,9 +3130,12 @@ export const resolveYardPortalAccess = createServerFn({ method: "GET" })
           workspace_role: WorkspaceRole;
           yard_name: string;
           subscription_locked: boolean;
+          subscription_status: string;
+          shutdown_reason: string;
         }[]
       >`
-        select dealer_id, workspace_role, yard_name, subscription_locked
+        select dealer_id, workspace_role, yard_name, subscription_locked,
+          subscription_status, shutdown_reason
         from current_yard_portals()
         where slug = ${data.slug} and workspace_role = ${roles[data.role]}
         limit 1
@@ -3072,6 +3149,8 @@ export const resolveYardPortalAccess = createServerFn({ method: "GET" })
         role: membership.workspace_role,
         yardName: membership.yard_name,
         subscriptionLocked: membership.subscription_locked,
+        subscriptionStatus: membership.subscription_status,
+        shutdownReason: membership.shutdown_reason,
       };
     });
   });
@@ -3233,13 +3312,37 @@ export const getDeveloperDashboard = createServerFn({ method: "GET" })
             whatsapp_phone: string;
             is_active: boolean;
             subscription_status: "trial" | "active" | "past_due" | "suspended";
-            subscription_expires_at: string;
+            plan_tier: PlanTier;
+            setup_fee_paid: boolean;
+            setup_deposit_paid_kes: number;
+            custom_domain: string | null;
+            logo_url: string | null;
+            brand_color: string;
+            owner_name: string;
+            owner_email: string;
+            subscription_expires_at: string | null;
           }[]
         >`
-          select id, showroom_name, location, slug, whatsapp_phone, is_active,
-            subscription_status, subscription_expires_at::text
-          from dealers
-          order by subscription_expires_at desc
+          select d.id, d.showroom_name, d.location, d.slug, d.whatsapp_phone,
+            d.is_active, d.subscription_status, d.plan_tier, d.setup_fee_paid,
+            d.setup_deposit_paid_kes, d.custom_domain, d.logo_url, d.brand_color,
+            coalesce((
+              select w.full_name from workers w
+              where w.dealer_id = d.id and w.workspace_role = 'OWNER'
+              order by w.created_at asc limit 1
+            ), '') as owner_name,
+            coalesce((
+              select w.email from workers w
+              where w.dealer_id = d.id and w.workspace_role = 'OWNER'
+              order by w.created_at asc limit 1
+            ), '') as owner_email,
+            case
+              when d.subscription_status = 'active' and d.current_period_end is null
+                then null
+              else coalesce(d.current_period_end, d.subscription_expires_at)::text
+            end as subscription_expires_at
+          from dealers d
+          order by coalesce(d.current_period_end, d.subscription_expires_at) desc
           limit 100
       `;
 
@@ -3297,20 +3400,20 @@ export const getDeveloperDashboard = createServerFn({ method: "GET" })
           {
             id: string;
             request_type: string;
-            full_name: string;
+            contact_name: string;
             email: string;
             phone: string;
             yard_name: string | null;
             location: string | null;
-            preferred_tier: string | null;
+            selected_plan_tier: PlanTier | null;
             notes: string | null;
             status: "pending" | "approved" | "rejected";
             developer_response: string | null;
             created_at: string;
           }[]
         >`
-          select id, request_type, full_name, email, phone, yard_name, location,
-            preferred_tier, notes, status, developer_response, created_at::text
+          select id, request_type, contact_name, email, phone, yard_name, location,
+            selected_plan_tier, notes, status, developer_response, created_at::text
           from partnership_requests
           order by (status = 'pending') desc, created_at desc
           limit 100
@@ -3372,7 +3475,22 @@ export const setDealerAvailability = createServerFn({ method: "POST" })
         for (const dealerId of new Set(data.dealerIds)) {
           const [dealer] = await transaction<{ id: string }[]>`
             update dealers
-            set is_active = ${data.active}, updated_at = now()
+            set is_active = ${data.active},
+              subscription_status = case
+                when not ${data.active} then 'suspended'
+                when coalesce(current_period_end, subscription_expires_at) > now()
+                  or (subscription_status = 'active' and current_period_end is null)
+                  then 'active'
+                else subscription_status
+              end,
+              shutdown_reason = case
+                when not ${data.active} then 'maintenance'
+                when coalesce(current_period_end, subscription_expires_at) > now()
+                  or (subscription_status = 'active' and current_period_end is null)
+                  then 'maintenance'
+                else shutdown_reason
+              end,
+              updated_at = now()
             where id = ${dealerId}
             returning id
           `;
@@ -3408,11 +3526,16 @@ export const setDealerSubscriptionActive = createServerFn({ method: "POST" })
         const [dealer] = await transaction<{ id: string }[]>`
           update dealers
           set subscription_status = ${data.active ? "active" : "suspended"},
+            shutdown_reason = case
+              when ${data.active} then shutdown_reason
+              else 'maintenance'
+            end,
             updated_at = now()
           where id = ${data.dealerId}
             and (
               not ${data.active}
               or coalesce(current_period_end, subscription_expires_at) > now()
+              or (subscription_status = 'active' and current_period_end is null)
             )
           returning id
         `;
@@ -3467,16 +3590,21 @@ export const createDealerAccount = createServerFn({ method: "POST" })
         const [dealer] = await transaction<{ id: string }[]>`
           insert into dealers (
             showroom_name, location, plan_tier, subscription_status,
-            subscription_expires_at, current_period_end, slug, whatsapp_phone
+            subscription_expires_at, current_period_end, slug, whatsapp_phone,
+            setup_deposit_paid_kes, custom_domain, logo_url, brand_color
           ) values (
             ${data.showroomName},
             ${data.location},
-            ${DEFAULT_PLAN_TIER},
-            'trial',
+            ${data.planTier},
+            ${data.subscriptionStatus},
             ${data.subscriptionExpiresAt},
             ${data.subscriptionExpiresAt},
             ${data.slug},
-            ${data.whatsappPhone}
+            ${data.whatsappPhone},
+            ${data.setupDepositPaidKes},
+            ${data.customDomain},
+            ${data.logoUrl},
+            ${data.brandColor}
           )
           returning id
         `;
@@ -3506,6 +3634,67 @@ export const createDealerAccount = createServerFn({ method: "POST" })
           ownerWorkerId: owner.id,
           loginCreated: ownerUserId !== null,
         };
+      },
+    );
+  });
+
+export const updateDealerAccount = createServerFn({ method: "POST" })
+  .middleware([requireRailwayAuth])
+  .inputValidator((input: z.input<typeof updateDealerSchema>) =>
+    updateDealerSchema.parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    await assertSuperAdmin(context);
+    const actor = principal(context);
+    return withRailwayTransaction(
+      { ...actor, superAdmin: true, allowMaintenance: true },
+      async (transaction) => {
+        const [dealer] = await transaction<{ id: string }[]>`
+          update dealers set
+            showroom_name = ${data.showroomName},
+            location = ${data.location},
+            slug = ${data.slug},
+            whatsapp_phone = ${data.whatsappPhone},
+            plan_tier = ${data.planTier},
+            subscription_status = ${data.subscriptionStatus},
+            shutdown_reason = case
+              when ${data.subscriptionStatus} = 'suspended' then 'maintenance'
+              else shutdown_reason
+            end,
+            subscription_expires_at = ${data.subscriptionExpiresAt},
+            current_period_end = ${data.subscriptionExpiresAt},
+            setup_deposit_paid_kes = ${data.setupDepositPaidKes},
+            custom_domain = ${data.customDomain},
+            custom_domain_verified = case
+              when custom_domain is distinct from ${data.customDomain} then false
+              else custom_domain_verified
+            end,
+            logo_url = ${data.logoUrl},
+            brand_color = ${data.brandColor},
+            updated_at = now()
+          where id = ${data.dealerId}
+          returning id
+        `;
+        if (!dealer)
+          throw new Error(
+            "Yard not found. Refresh the dashboard and try again.",
+          );
+
+        const [owner] = await transaction<{ id: string }[]>`
+          select id from workers
+          where dealer_id = ${dealer.id} and workspace_role = 'OWNER'
+          order by created_at asc
+          limit 1
+          for update
+        `;
+        if (!owner)
+          throw new Error("The yard owner account could not be found.");
+        await transaction`
+          update workers set full_name = ${data.ownerName}, email = ${data.ownerEmail}
+          where id = ${owner.id} and dealer_id = ${dealer.id}
+        `;
+
+        return { dealerId: dealer.id };
       },
     );
   });

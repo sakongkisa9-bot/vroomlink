@@ -327,7 +327,8 @@ function VroomLinkLanding() {
               location: String(form.get("location")),
               fullName: String(form.get("fullName")),
               phone: String(form.get("phone")),
-              preferredTier: String(form.get("preferredTier")),
+              selectedPlanTier: String(form.get("selectedPlanTier")),
+              notes: String(form.get("notes")),
             }),
           );
           setSignInOpen(true);
@@ -344,9 +345,9 @@ function VroomLinkLanding() {
             phone: String(form.get("phone")),
             yardName: String(form.get("yardName")),
             location: String(form.get("location")),
-            preferredTier: String(form.get("preferredTier")) as
-              "standard_qr" | "custom_domain",
-            notes: null,
+            selectedPlanTier: String(form.get("selectedPlanTier")) as
+              "growth" | "pro" | "enterprise",
+            notes: String(form.get("notes")) || null,
           },
         });
       } else {
@@ -837,15 +838,26 @@ function VroomLinkLanding() {
                         />
                       </label>
                       <label className={labelClass}>
-                        Preferred Tier
+                        Selected Billing Plan
                         <select
-                          name="preferredTier"
+                          name="selectedPlanTier"
                           className={inputClass}
-                          defaultValue="standard_qr"
+                          defaultValue="growth"
                         >
-                          <option value="standard_qr">Standard QR</option>
-                          <option value="custom_domain">Custom Domain</option>
+                          <option value="growth">Growth</option>
+                          <option value="pro">Pro Yard</option>
+                          <option value="enterprise">Enterprise</option>
                         </select>
+                      </label>
+                      <label className={`${labelClass} sm:col-span-2`}>
+                        Notes (optional)
+                        <textarea
+                          name="notes"
+                          maxLength={1000}
+                          rows={3}
+                          className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-normal text-slate-900 outline-none placeholder:text-slate-400 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10"
+                          placeholder="Anything our onboarding team should know?"
+                        />
                       </label>
                     </>
                   ) : (

@@ -1,4 +1,8 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+
+export function hashLogbookReleaseToken(token: string) {
+  return createHash("sha256").update(token).digest();
+}
 
 function hmac(otpId: string, otp: string) {
   const secret = process.env["BETTER_AUTH_SECRET"];

@@ -17,6 +17,7 @@ export function readVehicleForm(form: FormData) {
     bodyType: text(form, "bodyType"),
     drive: text(form, "drive"),
     chassisNumber: text(form, "chassisNumber"),
+    registrationNumber: text(form, "registrationNumber"),
     stageId: String(form.get("stageId") ?? ""),
     bayLocation: text(form, "bayLocation"),
     etaDate: text(form, "etaDate"),

@@ -31,6 +31,7 @@ import { readVehicleForm } from "@/lib/vehicle-form";
 import { DealsQueue } from "@/components/DealsQueue";
 import { BillingPanel } from "@/components/BillingPanel";
 import { SubscriptionExpiredScreen } from "@/components/SubscriptionExpiredScreen";
+import { YardMaintenanceScreen } from "@/components/MaintenanceScreen";
 import { YardSettings } from "@/components/YardSettings";
 import { PLAN_LIMITS } from "@/lib/billing-plans";
 import { CustomerDepositQueue } from "@/components/CustomerDepositQueue";
@@ -131,6 +132,12 @@ export function DealerWorkspace({
   const [loadingDashboard, setLoadingDashboard] = useState(false);
   const [lockedYardName, setLockedYardName] = useState<string | null>(null);
   const [lockedYardSlug, setLockedYardSlug] = useState<string | null>(null);
+  const [lockedSubscriptionStatus, setLockedSubscriptionStatus] = useState<
+    string | null
+  >(null);
+  const [lockedShutdownReason, setLockedShutdownReason] = useState<
+    string | null
+  >(null);
   const loadDashboard = useServerFn(getDealerDashboard);
   const loadPortalAccess = useServerFn(resolveAuthenticatedPortalAccess);
   const setWorkerActive = useServerFn(setDealerWorkerActive);
@@ -167,12 +174,16 @@ export function DealerWorkspace({
         if (lockedYard) {
           setLockedYardName(lockedYard.yardName);
           setLockedYardSlug(lockedYard.slug);
+          setLockedSubscriptionStatus(lockedYard.subscriptionStatus);
+          setLockedShutdownReason(lockedYard.shutdownReason);
           setLiveDashboard(null);
           setCurrentRole(null);
           return;
         }
         setLockedYardName(null);
         setLockedYardSlug(null);
+        setLockedSubscriptionStatus(null);
+        setLockedShutdownReason(null);
         const dashboard = await loadDashboard({
           data: { workspaceRole: expectedRole, dealerId },
         });
@@ -191,6 +202,8 @@ export function DealerWorkspace({
         setCurrentRole(null);
         setLockedYardName(null);
         setLockedYardSlug(null);
+        setLockedSubscriptionStatus(null);
+        setLockedShutdownReason(null);
         console.error("Could not load dealer owner data", error);
         toast.error(
           error instanceof Error
@@ -387,6 +400,11 @@ export function DealerWorkspace({
   }
 
   if (lockedYardName) {
+    if (
+      lockedSubscriptionStatus === "suspended" &&
+      lockedShutdownReason !== "subscription_expired"
+    )
+      return <YardMaintenanceScreen yardName={lockedYardName} />;
     return (
       <SubscriptionExpiredScreen
         owner={expectedRole === "OWNER"}
@@ -602,6 +620,75 @@ export function DealerWorkspace({
   );
 }
 
+async function createWatermarkedLogbook(blob: Blob, yardName: string) {
+  const watermark = `COPY FOR NTSA VERIFICATION ONLY — ${yardName} — NOT VALID FOR TRANSFER`;
+  const stampCanvas = document.createElement("canvas");
+  stampCanvas.width = 2200;
+  stampCanvas.height = 320;
+  const stampContext = stampCanvas.getContext("2d");
+  if (!stampContext) throw new Error("Could not create the watermark.");
+  stampContext.translate(stampCanvas.width / 2, stampCanvas.height / 2);
+  stampContext.rotate(-Math.PI / 10);
+  stampContext.font = "bold 76px Arial, sans-serif";
+  stampContext.textAlign = "center";
+  stampContext.textBaseline = "middle";
+  stampContext.lineWidth = 12;
+  stampContext.strokeStyle = "rgba(255,255,255,0.9)";
+  stampContext.strokeText(watermark, 0, 0, stampCanvas.width - 80);
+  stampContext.fillStyle = "rgba(150,20,20,0.78)";
+  stampContext.fillText(watermark, 0, 0, stampCanvas.width - 80);
+  const stamp = await new Promise<Blob>((resolve, reject) => {
+    stampCanvas.toBlob((result) => {
+      if (result) resolve(result);
+      else reject(new Error("Could not render the watermark."));
+    }, "image/png");
+  });
+
+  if (blob.type === "application/pdf") {
+    const { PDFDocument } = await import("pdf-lib");
+    const pdf = await PDFDocument.load(await blob.arrayBuffer());
+    const image = await pdf.embedPng(await stamp.arrayBuffer());
+    for (const page of pdf.getPages()) {
+      const { width, height } = page.getSize();
+      const stampWidth = width * 1.2;
+      const stampHeight = stampWidth * (stampCanvas.height / stampCanvas.width);
+      page.drawImage(image, {
+        x: (width - stampWidth) / 2,
+        y: (height - stampHeight) / 2,
+        width: stampWidth,
+        height: stampHeight,
+      });
+    }
+    return new Blob([await pdf.save()], { type: "application/pdf" });
+  }
+
+  const source = await createImageBitmap(blob);
+  const canvas = document.createElement("canvas");
+  canvas.width = source.width;
+  canvas.height = source.height;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Could not create the watermarked image.");
+  context.drawImage(source, 0, 0);
+  const fontSize = Math.max(20, Math.min(source.width / 25, 72));
+  context.translate(source.width / 2, source.height / 2);
+  context.rotate(-Math.PI / 10);
+  context.font = `bold ${fontSize}px Arial, sans-serif`;
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  context.lineWidth = Math.max(3, fontSize / 7);
+  context.strokeStyle = "rgba(255,255,255,0.9)";
+  context.strokeText(watermark, 0, 0, source.width * 1.2);
+  context.fillStyle = "rgba(150,20,20,0.78)";
+  context.fillText(watermark, 0, 0, source.width * 1.2);
+  source.close();
+  return new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob((result) => {
+      if (result) resolve(result);
+      else reject(new Error("Could not render the watermarked image."));
+    }, blob.type);
+  });
+}
+
 function InventoryManagement({
   dashboard,
   onAddVehicle,
@@ -628,6 +715,9 @@ function InventoryManagement({
   >(null);
   const [otpCode, setOtpCode] = useState("");
   const [otpBusy, setOtpBusy] = useState(false);
+  const [otpActionType, setOtpActionType] = useState<
+    "original_download" | "verification_copy"
+  >("original_download");
 
   const needle = query.trim().toLowerCase();
   const searched = dashboard.cars.filter(
@@ -708,12 +798,20 @@ function InventoryManagement({
     }
   }
 
-  async function requestLogbookOtp(vehicle: (typeof dashboard.cars)[number]) {
+  async function requestLogbookOtp(
+    vehicle: (typeof dashboard.cars)[number],
+    actionType: "original_download" | "verification_copy",
+  ) {
     setOtpBusy(true);
     try {
       const response = await fetch(
         `/api/vehicles/${vehicle.id}/logbook/request-otp`,
-        { method: "POST", credentials: "same-origin" },
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ actionType }),
+        },
       );
       const payload = (await response.json().catch(() => null)) as {
         message?: string;
@@ -722,6 +820,7 @@ function InventoryManagement({
       if (!response.ok)
         throw new Error(payload?.error ?? "Could not request an OTP.");
       setOtpCode("");
+      setOtpActionType(actionType);
       setOtpVehicle(vehicle);
       toast.success(payload?.message ?? "The owner OTP was emailed.");
     } catch (error) {
@@ -755,7 +854,11 @@ function InventoryManagement({
         throw new Error(payload?.error ?? "Could not verify the OTP.");
       }
 
-      const blob = await response.blob();
+      const sourceBlob = await response.blob();
+      const blob =
+        otpActionType === "verification_copy"
+          ? await createWatermarkedLogbook(sourceBlob, dashboard.yardName)
+          : sourceBlob;
       const extension =
         blob.type === "application/pdf"
           ? "pdf"
@@ -772,7 +875,11 @@ function InventoryManagement({
       window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
       setOtpVehicle(null);
       setOtpCode("");
-      toast.success("Logbook downloaded.");
+      toast.success(
+        otpActionType === "verification_copy"
+          ? "Watermarked verification copy downloaded."
+          : "Original logbook downloaded.",
+      );
       onSaved();
     } catch (error) {
       console.error("Could not verify or download the logbook", error);
@@ -942,14 +1049,32 @@ function InventoryManagement({
                     </div>
                   </div>
                   {vehicle.logbook_file_url && (
-                    <button
-                      type="button"
-                      disabled={otpBusy}
-                      onClick={() => void requestLogbookOtp(vehicle)}
-                      className="mt-3 h-9 w-full rounded-lg border border-primary/40 px-3 text-xs font-semibold text-primary hover:bg-primary/5 disabled:opacity-50"
-                    >
-                      {otpBusy ? "Sending OTP…" : "Download Logbook (OTP)"}
-                    </button>
+                    <div className="mt-3 grid gap-2">
+                      <button
+                        type="button"
+                        disabled={otpBusy}
+                        onClick={() =>
+                          void requestLogbookOtp(vehicle, "original_download")
+                        }
+                        className="h-9 w-full rounded-lg border px-3 text-xs font-semibold hover:bg-muted disabled:opacity-50"
+                      >
+                        {otpBusy && otpActionType === "original_download"
+                          ? "Sending OTP…"
+                          : "Download Original Logbook (OTP)"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={otpBusy}
+                        onClick={() =>
+                          void requestLogbookOtp(vehicle, "verification_copy")
+                        }
+                        className="h-9 w-full rounded-lg border border-primary/40 px-3 text-xs font-semibold text-primary hover:bg-primary/5 disabled:opacity-50"
+                      >
+                        {otpBusy && otpActionType === "verification_copy"
+                          ? "Sending OTP…"
+                          : "Download Watermarked Verification Copy"}
+                      </button>
+                    </div>
                   )}
                   <div className="mt-3 flex items-center gap-2">
                     <select
@@ -1058,7 +1183,11 @@ function InventoryManagement({
               disabled={otpBusy || otpCode.length !== 6}
               className="h-10 w-full rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-50"
             >
-              {otpBusy ? "Verifying…" : "Verify and download"}
+              {otpBusy
+                ? "Verifying…"
+                : otpActionType === "verification_copy"
+                  ? "Verify and download watermarked copy"
+                  : "Verify and download original"}
             </button>
           </form>
         </DialogContent>
@@ -1186,7 +1315,11 @@ function EditVehicleDialog({
       }
       console.error("Could not update vehicle details", error);
       toast.error(
-        error instanceof Error ? error.message : "Could not update vehicle.",
+        error instanceof TypeError && error.message === "Failed to fetch"
+          ? "Could not reach the server while updating the vehicle. Check your connection and try again."
+          : error instanceof Error
+            ? error.message
+            : "Could not update vehicle.",
       );
     } finally {
       setBusy(false);
@@ -1315,6 +1448,11 @@ function SalesManagement({
   const [payingBrokerSaleId, setPayingBrokerSaleId] = useState<string | null>(
     null,
   );
+  const [releaseSale, setReleaseSale] = useState<
+    (typeof dashboard.sales)[number] | null
+  >(null);
+  const [releaseUrl, setReleaseUrl] = useState<string | null>(null);
+  const [releaseBusy, setReleaseBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [includePreOrder, setIncludePreOrder] = useState(false);
   const [payoutFilter, setPayoutFilter] = useState<"all" | "pending">("all");
@@ -1396,6 +1534,75 @@ function SalesManagement({
           ? error.message
           : "Could not update broker lead progress.",
       );
+    }
+  }
+
+  async function changeLogbookTransferStatus(
+    saleId: string,
+    status: "awaiting_clearance" | "ready_for_tims" | "transferred",
+  ) {
+    try {
+      const response = await fetch(`/api/sales/${saleId}/logbook-transfer`, {
+        method: "PATCH",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ status }),
+      });
+      const payload = (await response.json().catch(() => null)) as {
+        error?: string;
+      } | null;
+      if (!response.ok)
+        throw new Error(payload?.error ?? "Could not update transfer status.");
+      toast.success("Logbook transfer status updated.");
+      onSaved();
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Could not update transfer status.",
+      );
+      onSaved();
+    }
+  }
+
+  async function createBuyerRelease(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!releaseSale) return;
+    setReleaseBusy(true);
+    try {
+      const form = new FormData(event.currentTarget);
+      const response = await fetch(
+        `/api/sales/${releaseSale.id}/logbook-release`,
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            buyerName: form.get("buyerName"),
+            buyerEmail: form.get("buyerEmail"),
+            buyerPhone: form.get("buyerPhone"),
+          }),
+        },
+      );
+      const payload = (await response.json().catch(() => null)) as {
+        error?: string;
+        handoverUrl?: string;
+        message?: string;
+      } | null;
+      if (!response.ok || !payload?.handoverUrl)
+        throw new Error(
+          payload?.error ?? "Could not create buyer handover link.",
+        );
+      setReleaseUrl(payload.handoverUrl);
+      toast.success(payload.message ?? "Buyer OTP sent.");
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Could not create buyer handover link.",
+      );
+    } finally {
+      setReleaseBusy(false);
     }
   }
 
@@ -1637,6 +1844,10 @@ function SalesManagement({
                   Salesperson commission
                 </th>
                 <th className="px-2 py-3 font-semibold">Date</th>
+                <th className="px-2 py-3 font-semibold">
+                  Logbook Transfer Status
+                </th>
+                <th className="px-2 py-3 font-semibold">Buyer handover</th>
               </tr>
             </thead>
             <tbody className="divide-y">
@@ -1733,13 +1944,55 @@ function SalesManagement({
                       )}
                     </td>
                     <td className="px-2 py-3">{soldDateLabel}</td>
+                    <td className="px-2 py-3">
+                      <select
+                        aria-label={`Logbook transfer status for ${sale.year} ${sale.brand} ${sale.model}`}
+                        value={sale.logbook_transfer_status}
+                        onChange={(event) =>
+                          void changeLogbookTransferStatus(
+                            sale.id,
+                            event.target.value as
+                              | "awaiting_clearance"
+                              | "ready_for_tims"
+                              | "transferred",
+                          )
+                        }
+                        className="h-8 max-w-56 rounded-full border border-primary/30 bg-primary/5 px-2 text-xs font-semibold text-primary"
+                      >
+                        <option value="awaiting_clearance">
+                          Awaiting Full Clearance
+                        </option>
+                        <option value="ready_for_tims">
+                          Ready for NTSA Transfer
+                        </option>
+                        <option value="transferred">Transferred on TIMS</option>
+                      </select>
+                    </td>
+                    <td className="px-2 py-3">
+                      {sale.logbook_file_url ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReleaseUrl(null);
+                            setReleaseSale(sale);
+                          }}
+                          className="whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-xs font-semibold hover:bg-muted"
+                        >
+                          Release Logbook to Buyer
+                        </button>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">
+                          No logbook on file
+                        </span>
+                      )}
+                    </td>
                   </tr>
                 );
               })}
               {visibleSales.length === 0 && (
                 <tr>
                   <td
-                    colSpan={7}
+                    colSpan={9}
                     className="px-2 py-6 text-center text-muted-foreground"
                   >
                     {dashboard.sales.length === 0
@@ -1751,6 +2004,94 @@ function SalesManagement({
             </tbody>
           </table>
         </div>{" "}
+        <Dialog
+          open={releaseSale !== null}
+          onOpenChange={(open) => {
+            if (!open) {
+              setReleaseSale(null);
+              setReleaseUrl(null);
+            }
+          }}
+        >
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>Release Logbook to Buyer</DialogTitle>
+              <DialogDescription>
+                {releaseSale
+                  ? `${releaseSale.year} ${releaseSale.brand} ${releaseSale.model}`
+                  : "Enter the buyer's details to send a secure handover link."}
+              </DialogDescription>
+            </DialogHeader>
+            {releaseUrl ? (
+              <div className="space-y-3">
+                <p className="text-sm">
+                  The secure link and six-digit OTP have been sent to the buyer.
+                  The link expires in 24 hours.
+                </p>
+                <input
+                  aria-label="Buyer handover link"
+                  readOnly
+                  value={releaseUrl}
+                  onFocus={(event) => event.currentTarget.select()}
+                  className="h-10 w-full rounded-lg border bg-muted px-3 text-xs"
+                />
+                <a
+                  href={releaseUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex h-9 items-center rounded-lg border px-3 text-sm font-semibold hover:bg-muted"
+                >
+                  Open handover page
+                </a>
+              </div>
+            ) : (
+              <form
+                onSubmit={(event) => void createBuyerRelease(event)}
+                className="space-y-4"
+              >
+                <label className="block space-y-1.5 text-sm font-medium">
+                  Buyer Name
+                  <input
+                    name="buyerName"
+                    required
+                    maxLength={120}
+                    className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+                  />
+                </label>
+                <label className="block space-y-1.5 text-sm font-medium">
+                  Buyer Email
+                  <input
+                    name="buyerEmail"
+                    type="email"
+                    required
+                    maxLength={254}
+                    defaultValue={releaseSale?.buyer_email ?? ""}
+                    className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+                  />
+                </label>
+                <label className="block space-y-1.5 text-sm font-medium">
+                  Buyer Phone (optional)
+                  <input
+                    name="buyerPhone"
+                    type="tel"
+                    maxLength={40}
+                    defaultValue={releaseSale?.buyer_phone ?? ""}
+                    className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+                  />
+                </label>
+                <button
+                  type="submit"
+                  disabled={releaseBusy}
+                  className="h-10 w-full rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-50"
+                >
+                  {releaseBusy
+                    ? "Sending buyer handover…"
+                    : "Generate link and send OTP"}
+                </button>
+              </form>
+            )}
+          </DialogContent>
+        </Dialog>
       </section>
     </div>
   );
@@ -2452,9 +2793,11 @@ function CostingDialog({
       }
       console.error("Could not save vehicle sourcing and import costs", error);
       toast.error(
-        error instanceof Error
-          ? error.message
-          : "Could not save vehicle. Sign in as an authorized dealer manager.",
+        error instanceof TypeError && error.message === "Failed to fetch"
+          ? "Could not reach the server while saving the vehicle. Check your connection and try again."
+          : error instanceof Error
+            ? error.message
+            : "Could not save vehicle. Sign in as an authorized dealer manager.",
       );
     } finally {
       setBusy(false);

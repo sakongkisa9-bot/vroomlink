@@ -74,7 +74,8 @@ async function uploadYardLogoHandler({ request }: { request: Request }) {
             and d.is_active
             and coalesce(d.scheduled_plan_tier, d.plan_tier) = 'enterprise'
             and d.subscription_status in ('trial', 'active')
-            and coalesce(d.current_period_end, d.subscription_expires_at) > now()
+            and (coalesce(d.current_period_end, d.subscription_expires_at) > now()
+              or (d.subscription_status = 'active' and d.current_period_end is null))
           order by w.created_at asc
           limit 1
         `;

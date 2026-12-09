@@ -103,6 +103,27 @@ export function calculateSetupFee(
     : target.setupKsh;
 }
 
+export function calculateCheckoutBreakdown(
+  targetTier: PlanTier,
+  setupDepositPaidKes: number | null | undefined,
+  setupFeePaid: boolean,
+) {
+  const plan = billingPlan(targetTier);
+  const depositPaidKes = setupFeePaid
+    ? plan.setupKsh
+    : (setupDepositPaidKes ?? 0);
+  const remainingSetupKes = setupFeePaid
+    ? 0
+    : Math.max(0, plan.setupKsh - (setupDepositPaidKes ?? 0));
+  return {
+    setupFeeKes: plan.setupKsh,
+    depositPaidKes,
+    remainingSetupKes,
+    firstMonthKes: plan.monthlyKsh,
+    totalDueTodayKes: remainingSetupKes + plan.monthlyKsh,
+  };
+}
+
 export function planLimitViolations(
   tier: PlanTier,
   usage: {

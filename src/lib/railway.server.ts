@@ -187,7 +187,8 @@ const publicVehicleSelect = `
   where c.is_published
     and d.is_active
     and d.subscription_status in ('trial', 'active')
-    and coalesce(d.current_period_end, d.subscription_expires_at) > now()
+    and (coalesce(d.current_period_end, d.subscription_expires_at) > now()
+      or (d.subscription_status = 'active' and d.current_period_end is null))
 `;
 
 export async function getRailwayCustomDomainYard(host: string): Promise<{
@@ -212,7 +213,8 @@ export async function getRailwayCustomDomainYard(host: string): Promise<{
         and plan_tier = 'enterprise'
         and is_active
         and subscription_status in ('trial', 'active')
-        and coalesce(current_period_end, subscription_expires_at) > now()
+        and (coalesce(current_period_end, subscription_expires_at) > now()
+          or (subscription_status = 'active' and current_period_end is null))
       limit 1
     `;
     return yard
@@ -241,7 +243,8 @@ export async function listRailwayPublicYards(): Promise<PublicYard[]> {
         )
       where d.is_active
         and d.subscription_status in ('trial', 'active')
-        and coalesce(d.current_period_end, d.subscription_expires_at) > now()
+        and (coalesce(d.current_period_end, d.subscription_expires_at) > now()
+          or (d.subscription_status = 'active' and d.current_period_end is null))
       group by d.id
       order by d.showroom_name
     `;
@@ -276,7 +279,8 @@ export async function getRailwayPublicYardMarketplace(slug: string): Promise<{
       where d.slug = ${slug}
         and d.is_active
         and d.subscription_status in ('trial', 'active')
-        and coalesce(d.current_period_end, d.subscription_expires_at) > now()
+        and (coalesce(d.current_period_end, d.subscription_expires_at) > now()
+          or (d.subscription_status = 'active' and d.current_period_end is null))
       group by d.id
       limit 1
     `;
@@ -310,7 +314,8 @@ export async function getRailwayPublicBrokerPhone(
         and w.is_active
         and d.is_active
         and d.subscription_status in ('trial', 'active')
-        and coalesce(d.current_period_end, d.subscription_expires_at) > now()
+        and (coalesce(d.current_period_end, d.subscription_expires_at) > now()
+          or (d.subscription_status = 'active' and d.current_period_end is null))
       limit 1
     `;
     return worker?.phone ?? null;
@@ -341,7 +346,8 @@ export async function recordRailwayBrokerReferralActivity(input: {
         and w.is_active
         and d.is_active
         and d.subscription_status in ('trial', 'active')
-        and coalesce(d.current_period_end, d.subscription_expires_at) > now()
+        and (coalesce(d.current_period_end, d.subscription_expires_at) > now()
+          or (d.subscription_status = 'active' and d.current_period_end is null))
         and (${input.vehicleId ?? null}::uuid is null or c.id is not null)
       returning id
     `;
@@ -379,7 +385,8 @@ export async function createRailwayCustomerDepositReservation(input: {
         and nullif(btrim(d.payment_number), '') is not null
         and d.is_active
         and d.subscription_status in ('trial', 'active')
-        and coalesce(d.current_period_end, d.subscription_expires_at) > now()
+        and (coalesce(d.current_period_end, d.subscription_expires_at) > now()
+          or (d.subscription_status = 'active' and d.current_period_end is null))
         and not car_is_sold(c.id)
         and not exists (
           select 1 from customer_deposit_reservations r
@@ -460,7 +467,8 @@ export async function createRailwayBookingDeposit(input: {
         and c.is_published
         and d.is_active
         and d.subscription_status in ('trial', 'active')
-        and coalesce(d.current_period_end, d.subscription_expires_at) > now()
+        and (coalesce(d.current_period_end, d.subscription_expires_at) > now()
+          or (d.subscription_status = 'active' and d.current_period_end is null))
       returning id, amount_ksh, dealer_id
     `;
     const deposit = rows[0];

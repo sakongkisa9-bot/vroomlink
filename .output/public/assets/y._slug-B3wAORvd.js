@@ -1,0 +1,1 @@
+import{r as e}from"./useRouter-BpZ__uIK.js";import{wt as t}from"./index-Clsleoaq.js";var n=e(),r=()=>(0,n.jsx)(t,{});export{r as component};

@@ -42,19 +42,24 @@ async function getOwner(transaction: TransactionSql, userId: string) {
       current_period_end: string | null;
       plan_locked_until: string | null;
       setup_fee_paid: boolean;
+      setup_deposit_paid_kes: number;
       billing_provider: "mpesa" | "paystack" | null;
     }[]
   >`
     select d.id as dealer_id, d.showroom_name, d.slug, w.email, d.plan_tier,
       d.scheduled_plan_tier, d.subscription_status, d.current_period_end::text,
-      d.plan_locked_until::text, d.setup_fee_paid, d.billing_provider
+      d.plan_locked_until::text, d.setup_fee_paid, d.setup_deposit_paid_kes,
+      d.billing_provider
     from workers w
     join dealers d on d.id = w.dealer_id
     where w.auth_user_id = ${userId} and w.is_active and w.workspace_role = 'OWNER'
       and d.is_active
       and (
         (d.subscription_status in ('trial', 'active')
-          and coalesce(d.current_period_end, d.subscription_expires_at) > now())
+          and (
+            coalesce(d.current_period_end, d.subscription_expires_at) > now()
+            or (d.subscription_status = 'active' and d.current_period_end is null)
+          ))
         or d.subscription_status in ('past_due', 'suspended')
         or (d.subscription_status in ('trial', 'active')
           and (coalesce(d.current_period_end, d.subscription_expires_at) is null

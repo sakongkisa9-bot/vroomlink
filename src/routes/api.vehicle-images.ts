@@ -87,7 +87,8 @@ async function uploadImages({ request }: { request: Request }) {
             and w.is_active
             and d.is_active
             and d.subscription_status in ('trial', 'active')
-            and coalesce(d.current_period_end, d.subscription_expires_at) > now()
+            and (coalesce(d.current_period_end, d.subscription_expires_at) > now()
+              or (d.subscription_status = 'active' and d.current_period_end is null))
             and w.workspace_role in ('OWNER', 'YARD_MANAGER', 'SALESPERSON')
           order by w.created_at asc
           limit 1

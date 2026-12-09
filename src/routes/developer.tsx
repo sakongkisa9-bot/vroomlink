@@ -20,9 +20,11 @@ import {
   setDealerSubscriptionActive,
   setRailwaySystemActive,
   updatePartnershipRequestStatus,
+  updateDealerAccount,
 } from "@/lib/railway-admin.functions";
 import { formatKsh } from "@/lib/format";
 import { YardQrCodeButton } from "@/components/YardQrCodeButton";
+import type { PlanTier } from "@/lib/billing-plans";
 
 export const Route = createFileRoute("/developer")({
   loader: () => getSystemStatus(),
@@ -30,12 +32,67 @@ export const Route = createFileRoute("/developer")({
   component: DeveloperAdmin,
 });
 
+type DealerFormValues = {
+  showroomName: string;
+  location: string;
+  slug: string;
+  whatsappPhone: string;
+  ownerName: string;
+  ownerEmail: string;
+  ownerTemporaryPassword: string;
+  planTier: PlanTier;
+  subscriptionStatus: "trial" | "active" | "suspended";
+  setupDepositPaidKes: string;
+  subscriptionExpiresAt: string;
+  customDomain: string;
+  logoUrl: string;
+  brandColor: string;
+};
+
+function localDate(value?: string | null) {
+  if (value === null) return "";
+  if (value) return new Date(value).toISOString().slice(0, 10);
+  const date = new Date(Date.now() + 30 * 86400000);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000)
+    .toISOString()
+    .slice(0, 10);
+}
+
+function emptyDealerForm(): DealerFormValues {
+  return {
+    showroomName: "",
+    location: "",
+    slug: "",
+    whatsappPhone: "",
+    ownerName: "",
+    ownerEmail: "",
+    ownerTemporaryPassword: "",
+    planTier: "growth",
+    subscriptionStatus: "trial",
+    setupDepositPaidKes: "0",
+    subscriptionExpiresAt: localDate(),
+    customDomain: "",
+    logoUrl: "",
+    brandColor: "#14b8a6",
+  };
+}
+
+function slugFromYardName(name: string) {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 80)
+    .replace(/-+$/g, "");
+}
+
 function DeveloperAdmin() {
   const { active: initialActive } = Route.useLoaderData();
   const router = useRouter();
   const setSystemActive = useServerFn(setRailwaySystemActive);
   const loadDashboard = useServerFn(getDeveloperDashboard);
   const saveDealer = useServerFn(createDealerAccount);
+  const editDealer = useServerFn(updateDealerAccount);
   const removeDealer = useServerFn(deleteDealer);
   const updateDealerAvailability = useServerFn(setDealerAvailability);
   const updateDealerSubscription = useServerFn(setDealerSubscriptionActive);
@@ -52,6 +109,13 @@ function DeveloperAdmin() {
   >("checking");
   const [accessError, setAccessError] = useState("");
   const [creatingDealer, setCreatingDealer] = useState(false);
+  const [dealerDialogOpen, setDealerDialogOpen] = useState(false);
+  const [dealerForm, setDealerForm] =
+    useState<DealerFormValues>(emptyDealerForm);
+  const [dealerFormMode, setDealerFormMode] = useState<
+    { type: "create" } | { type: "edit"; dealerId: string }
+  >({ type: "create" });
+  const [slugEdited, setSlugEdited] = useState(false);
   const [selectedYardIds, setSelectedYardIds] = useState<string[]>([]);
   const [yardAction, setYardAction] = useState<{
     dealerIds: string[];
@@ -131,29 +195,88 @@ function DeveloperAdmin() {
     }
   }
 
+  function openCreateDealer(prefill?: Partial<DealerFormValues>) {
+    const form = { ...emptyDealerForm(), ...prefill };
+    if (prefill?.showroomName && !prefill.slug)
+      form.slug = slugFromYardName(prefill.showroomName);
+    setDealerForm(form);
+    setDealerFormMode({ type: "create" });
+    setSlugEdited(Boolean(prefill?.slug));
+    setDealerDialogOpen(true);
+  }
+
+  function openEditDealer(
+    dealer: NonNullable<typeof dashboard>["dealers"][number],
+  ) {
+    setDealerForm({
+      ...emptyDealerForm(),
+      showroomName: dealer.showroom_name,
+      location: dealer.location,
+      slug: dealer.slug,
+      whatsappPhone: dealer.whatsapp_phone,
+      ownerName: dealer.owner_name,
+      ownerEmail: dealer.owner_email,
+      planTier: dealer.plan_tier,
+      subscriptionStatus:
+        dealer.subscription_status === "suspended"
+          ? "suspended"
+          : dealer.subscription_status === "active"
+            ? "active"
+            : "trial",
+      setupDepositPaidKes: String(dealer.setup_deposit_paid_kes),
+      subscriptionExpiresAt: localDate(dealer.subscription_expires_at),
+      customDomain: dealer.custom_domain ?? "",
+      logoUrl: dealer.logo_url ?? "",
+      brandColor: dealer.brand_color,
+    });
+    setDealerFormMode({ type: "edit", dealerId: dealer.id });
+    setSlugEdited(true);
+    setDealerDialogOpen(true);
+  }
+
+  function changeDealerForm<K extends keyof DealerFormValues>(
+    key: K,
+    value: DealerFormValues[K],
+  ) {
+    setDealerForm((current) => ({ ...current, [key]: value }));
+  }
+
   async function registerDealer(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const formElement = event.currentTarget;
-    const form = new FormData(formElement);
     setCreatingDealer(true);
     try {
-      await saveDealer({
-        data: {
-          showroomName: String(form.get("showroomName")),
-          location: String(form.get("location")),
-          slug: String(form.get("slug")),
-          whatsappPhone: String(form.get("whatsappPhone")),
-          ownerName: String(form.get("ownerName")),
-          ownerEmail: String(form.get("ownerEmail")),
-          ownerTemporaryPassword:
-            String(form.get("ownerTemporaryPassword") ?? "") || null,
-          subscriptionExpiresAt: new Date(
-            String(form.get("subscriptionExpiresAt")),
-          ).toISOString(),
-        },
-      });
-      formElement.reset();
-      toast.success("Dealer workspace and owner record created.");
+      const data = {
+        showroomName: dealerForm.showroomName,
+        location: dealerForm.location,
+        slug: dealerForm.slug,
+        whatsappPhone: dealerForm.whatsappPhone,
+        ownerName: dealerForm.ownerName,
+        ownerEmail: dealerForm.ownerEmail,
+        planTier: dealerForm.planTier,
+        subscriptionStatus: dealerForm.subscriptionStatus,
+        setupDepositPaidKes: Number(dealerForm.setupDepositPaidKes),
+        subscriptionExpiresAt: `${dealerForm.subscriptionExpiresAt}T23:59:59.999Z`,
+        customDomain: dealerForm.customDomain.trim() || null,
+        logoUrl: dealerForm.logoUrl.trim() || null,
+        brandColor: dealerForm.brandColor,
+      };
+      if (dealerFormMode.type === "edit") {
+        await editDealer({
+          data: { ...data, dealerId: dealerFormMode.dealerId },
+        });
+        toast.success("Yard details and owner account updated.");
+      } else {
+        await saveDealer({
+          data: {
+            ...data,
+            ownerTemporaryPassword:
+              dealerForm.ownerTemporaryPassword.trim() || null,
+          },
+        });
+        toast.success("Yard workspace and owner record created.");
+      }
+      setDealerDialogOpen(false);
+      setDealerForm(emptyDealerForm());
       await refreshDashboard(true);
     } catch (error) {
       console.error("Could not create dealer account", error);
@@ -276,13 +399,15 @@ function DeveloperAdmin() {
       (dealer) =>
         dealer.is_active &&
         ["trial", "active"].includes(dealer.subscription_status) &&
-        new Date(dealer.subscription_expires_at).getTime() > Date.now(),
+        (!dealer.subscription_expires_at ||
+          new Date(dealer.subscription_expires_at).getTime() > Date.now()),
     ).length ?? 0;
   const publicShowroomSlug = dashboard?.dealers.find(
     (dealer) =>
       dealer.is_active &&
       ["trial", "active"].includes(dealer.subscription_status) &&
-      new Date(dealer.subscription_expires_at).getTime() > Date.now(),
+      (!dealer.subscription_expires_at ||
+        new Date(dealer.subscription_expires_at).getTime() > Date.now()),
   )?.slug;
 
   return (
@@ -388,109 +513,21 @@ function DeveloperAdmin() {
             />
           </section>
 
-          <section className="mt-8 rounded-2xl border bg-card p-5 shadow-sm">
-            <h2 className="text-xl font-semibold">Register a car yard</h2>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Creates the dealer workspace and its initial owner worker. The
-              owner must sign in with this email to link their account.
-            </p>
-            <form
-              onSubmit={(event) => void registerDealer(event)}
-              className="mt-5 grid gap-4 sm:grid-cols-2"
+          <section className="mt-8 flex flex-wrap items-center justify-between gap-4 rounded-2xl border bg-card p-5 shadow-sm">
+            <div>
+              <h2 className="text-xl font-semibold">Create a car yard</h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Create the yard workspace, configure its subscription, and add
+                the initial owner account.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => openCreateDealer()}
+              className="h-10 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground"
             >
-              <label className="space-y-1.5 text-sm font-medium">
-                Showroom name
-                <input
-                  name="showroomName"
-                  required
-                  maxLength={120}
-                  className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-                />
-              </label>
-              <label className="space-y-1.5 text-sm font-medium">
-                Location
-                <input
-                  name="location"
-                  required
-                  maxLength={160}
-                  placeholder="Westlands, Nairobi"
-                  className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-                />
-              </label>
-              <label className="space-y-1.5 text-sm font-medium">
-                Yard URL slug
-                <input
-                  name="slug"
-                  required
-                  maxLength={80}
-                  pattern="[a-zA-Z0-9]+(-[a-zA-Z0-9]+)*"
-                  placeholder="westlands-prime"
-                  className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-                />
-              </label>
-              <label className="space-y-1.5 text-sm font-medium">
-                WhatsApp contact
-                <input
-                  name="whatsappPhone"
-                  type="tel"
-                  required
-                  maxLength={24}
-                  placeholder="254712345678"
-                  className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-                />
-              </label>
-              <label className="space-y-1.5 text-sm font-medium">
-                Owner full name
-                <input
-                  name="ownerName"
-                  required
-                  maxLength={160}
-                  className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-                />
-              </label>
-              <label className="space-y-1.5 text-sm font-medium">
-                Owner sign-in email
-                <input
-                  name="ownerEmail"
-                  type="email"
-                  required
-                  maxLength={254}
-                  className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-                />
-              </label>
-              <label className="space-y-1.5 text-sm font-medium sm:col-span-2">
-                Owner temporary password (optional)
-                <input
-                  name="ownerTemporaryPassword"
-                  type="text"
-                  autoComplete="off"
-                  minLength={8}
-                  maxLength={128}
-                  placeholder="Leave blank if the owner will use Google sign-in"
-                  className="h-10 w-full rounded-lg border bg-background px-3 font-normal sm:max-w-sm"
-                />
-              </label>
-              <label className="space-y-1.5 text-sm font-medium sm:col-span-2">
-                Subscription expiry
-                <input
-                  name="subscriptionExpiresAt"
-                  type="datetime-local"
-                  required
-                  className="h-10 w-full rounded-lg border bg-background px-3 font-normal sm:max-w-sm"
-                />
-              </label>
-              <div className="sm:col-span-2">
-                <button
-                  type="submit"
-                  disabled={creatingDealer}
-                  className="h-10 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-50"
-                >
-                  {creatingDealer
-                    ? "Registering…"
-                    : "Register dealer and owner"}
-                </button>
-              </div>
-            </form>
+              Create Yard
+            </button>
           </section>
 
           <section className="mt-8 overflow-hidden rounded-2xl border bg-card shadow-sm">
@@ -561,10 +598,13 @@ function DeveloperAdmin() {
                   </button>
                 </div>
                 {dashboard.dealers.map((dealer) => {
+                  const subscriptionExpired =
+                    dealer.subscription_expires_at !== null &&
+                    new Date(dealer.subscription_expires_at).getTime() <=
+                      Date.now();
                   const subscriptionActive =
                     ["trial", "active"].includes(dealer.subscription_status) &&
-                    new Date(dealer.subscription_expires_at).getTime() >
-                      Date.now();
+                    !subscriptionExpired;
                   return (
                     <article key={dealer.id} className="rounded-xl border p-4">
                       <div className="flex flex-wrap items-start gap-3">
@@ -596,12 +636,16 @@ function DeveloperAdmin() {
                           />
                           <button
                             type="button"
+                            onClick={() => openEditDealer(dealer)}
+                            className="h-9 rounded-lg border px-3 text-sm font-semibold hover:bg-accent"
+                          >
+                            Edit Yard
+                          </button>
+                          <button
+                            type="button"
                             disabled={
                               updatingSubscriptionId === dealer.id ||
-                              (!subscriptionActive &&
-                                new Date(
-                                  dealer.subscription_expires_at,
-                                ).getTime() <= Date.now())
+                              (!subscriptionActive && subscriptionExpired)
                             }
                             onClick={() =>
                               void toggleSubscription(
@@ -610,10 +654,7 @@ function DeveloperAdmin() {
                               )
                             }
                             title={
-                              !subscriptionActive &&
-                              new Date(
-                                dealer.subscription_expires_at,
-                              ).getTime() <= Date.now()
+                              !subscriptionActive && subscriptionExpired
                                 ? "An expired subscription can be reactivated after payment."
                                 : subscriptionActive
                                   ? "Deactivate subscription and lock workspace access"
@@ -668,9 +709,11 @@ function DeveloperAdmin() {
                             Subscription expires
                           </dt>
                           <dd className="mt-1">
-                            {new Date(
-                              dealer.subscription_expires_at,
-                            ).toLocaleString("en-KE")}
+                            {dealer.subscription_expires_at
+                              ? new Date(
+                                  dealer.subscription_expires_at,
+                                ).toLocaleString("en-KE")
+                              : "No expiry"}
                           </dd>
                         </div>
                         <div>
@@ -755,24 +798,57 @@ function DeveloperAdmin() {
                   >
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="font-semibold">{request.full_name}</h3>
+                        <h3 className="font-semibold">
+                          {request.contact_name}
+                        </h3>
                         <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-semibold capitalize">
                           {request.status}
                         </span>
                       </div>
-                      <p className="mt-1 text-sm text-muted-foreground">
-                        {request.request_type.replaceAll("_", " ")} ·{" "}
-                        {request.email} · {request.phone}
-                      </p>
-                      <p className="mt-1 text-sm text-muted-foreground">
-                        {[
-                          request.yard_name,
-                          request.location,
-                          request.preferred_tier?.replaceAll("_", " "),
-                        ]
-                          .filter(Boolean)
-                          .join(" · ")}
-                      </p>
+                      <dl className="mt-2 grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
+                        <div>
+                          <dt className="inline font-semibold">Request: </dt>
+                          <dd className="inline capitalize">
+                            {request.request_type.replaceAll("_", " ")}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="inline font-semibold">Contact: </dt>
+                          <dd className="inline">{request.contact_name}</dd>
+                        </div>
+                        <div>
+                          <dt className="inline font-semibold">Email: </dt>
+                          <dd className="inline break-all">{request.email}</dd>
+                        </div>
+                        <div>
+                          <dt className="inline font-semibold">
+                            Phone / WhatsApp:{" "}
+                          </dt>
+                          <dd className="inline">{request.phone}</dd>
+                        </div>
+                        <div>
+                          <dt className="inline font-semibold">Yard name: </dt>
+                          <dd className="inline">
+                            {request.yard_name ?? "Not provided"}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="inline font-semibold">Location: </dt>
+                          <dd className="inline">
+                            {request.location ?? "Not provided"}
+                          </dd>
+                        </div>
+                      </dl>
+                      {request.request_type === "yard_registration" && (
+                        <span className="mt-2 inline-flex rounded-full bg-teal-100 px-2.5 py-1 text-xs font-bold text-teal-900">
+                          Selected Billing Plan:{" "}
+                          {request.selected_plan_tier === "pro"
+                            ? "Pro Yard"
+                            : request.selected_plan_tier === "enterprise"
+                              ? "Enterprise"
+                              : "Growth"}
+                        </span>
+                      )}
                       {request.notes && (
                         <p className="mt-2 text-sm">{request.notes}</p>
                       )}
@@ -802,6 +878,24 @@ function DeveloperAdmin() {
                       </p>
                     </div>
                     <div className="flex shrink-0 flex-wrap gap-2">
+                      {request.request_type === "yard_registration" && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openCreateDealer({
+                              showroomName: request.yard_name ?? "",
+                              location: request.location ?? "",
+                              ownerName: request.contact_name,
+                              ownerEmail: request.email,
+                              whatsappPhone: request.phone,
+                              planTier: request.selected_plan_tier ?? "growth",
+                            })
+                          }
+                          className="h-9 rounded-lg bg-teal-700 px-3 text-sm font-semibold text-white hover:bg-teal-800"
+                        >
+                          Create Yard From Request
+                        </button>
+                      )}
                       <button
                         type="button"
                         disabled={updatingApplicationId === request.id}
@@ -898,6 +992,259 @@ function DeveloperAdmin() {
             </section>
           )}
 
+          <Dialog
+            open={dealerDialogOpen}
+            onOpenChange={(open) => {
+              if (!creatingDealer) setDealerDialogOpen(open);
+            }}
+          >
+            <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl">
+              <DialogHeader>
+                <DialogTitle>
+                  {dealerFormMode.type === "edit" ? "Edit Yard" : "Create Yard"}
+                </DialogTitle>
+                <DialogDescription>
+                  Set yard details, billing status, and owner contact
+                  information.
+                </DialogDescription>
+              </DialogHeader>
+              <form
+                onSubmit={(event) => void registerDealer(event)}
+                className="grid gap-4 sm:grid-cols-2"
+              >
+                <label className="space-y-1.5 text-sm font-medium">
+                  Yard Name
+                  <input
+                    value={dealerForm.showroomName}
+                    onChange={(event) => {
+                      const showroomName = event.target.value;
+                      setDealerForm((current) => ({
+                        ...current,
+                        showroomName,
+                        slug: slugEdited
+                          ? current.slug
+                          : slugFromYardName(showroomName),
+                      }));
+                    }}
+                    required
+                    maxLength={120}
+                    className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+                  />
+                </label>
+                <label className="space-y-1.5 text-sm font-medium">
+                  Slug
+                  <input
+                    value={dealerForm.slug}
+                    onChange={(event) => {
+                      setSlugEdited(true);
+                      changeDealerForm("slug", event.target.value);
+                    }}
+                    required
+                    maxLength={80}
+                    pattern="[a-zA-Z0-9]+(-[a-zA-Z0-9]+)*"
+                    placeholder="westlands-prime"
+                    className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+                  />
+                </label>
+                <label className="space-y-1.5 text-sm font-medium">
+                  Location / City
+                  <input
+                    value={dealerForm.location}
+                    onChange={(event) =>
+                      changeDealerForm("location", event.target.value)
+                    }
+                    required
+                    maxLength={160}
+                    placeholder="Westlands, Nairobi"
+                    className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+                  />
+                </label>
+                <label className="space-y-1.5 text-sm font-medium">
+                  WhatsApp Phone
+                  <input
+                    value={dealerForm.whatsappPhone}
+                    onChange={(event) =>
+                      changeDealerForm("whatsappPhone", event.target.value)
+                    }
+                    type="tel"
+                    required
+                    maxLength={24}
+                    placeholder="254712345678"
+                    className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+                  />
+                </label>
+                <label className="space-y-1.5 text-sm font-medium">
+                  Owner Name
+                  <input
+                    value={dealerForm.ownerName}
+                    onChange={(event) =>
+                      changeDealerForm("ownerName", event.target.value)
+                    }
+                    required
+                    maxLength={160}
+                    className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+                  />
+                </label>
+                <label className="space-y-1.5 text-sm font-medium">
+                  Owner Email
+                  <input
+                    value={dealerForm.ownerEmail}
+                    onChange={(event) =>
+                      changeDealerForm("ownerEmail", event.target.value)
+                    }
+                    type="email"
+                    required
+                    maxLength={254}
+                    className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+                  />
+                </label>
+                <label className="space-y-1.5 text-sm font-medium">
+                  Plan Tier
+                  <select
+                    value={dealerForm.planTier}
+                    onChange={(event) =>
+                      changeDealerForm(
+                        "planTier",
+                        event.target.value as PlanTier,
+                      )
+                    }
+                    className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+                  >
+                    <option value="growth">Growth</option>
+                    <option value="pro">Pro Yard</option>
+                    <option value="enterprise">Enterprise</option>
+                  </select>
+                </label>
+                <label className="space-y-1.5 text-sm font-medium">
+                  Subscription Status
+                  <select
+                    value={dealerForm.subscriptionStatus}
+                    onChange={(event) =>
+                      changeDealerForm(
+                        "subscriptionStatus",
+                        event.target
+                          .value as DealerFormValues["subscriptionStatus"],
+                      )
+                    }
+                    className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+                  >
+                    <option value="trial">Trial</option>
+                    <option value="active">Active</option>
+                    <option value="suspended">Suspended</option>
+                  </select>
+                </label>
+                <label className="space-y-1.5 text-sm font-medium">
+                  Setup Deposit Already Paid (KSh)
+                  <input
+                    value={dealerForm.setupDepositPaidKes}
+                    onChange={(event) =>
+                      changeDealerForm(
+                        "setupDepositPaidKes",
+                        event.target.value,
+                      )
+                    }
+                    type="number"
+                    min="0"
+                    step="1"
+                    required
+                    className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+                  />
+                </label>
+                <label className="space-y-1.5 text-sm font-medium">
+                  Subscription Ends On
+                  <input
+                    value={dealerForm.subscriptionExpiresAt}
+                    onChange={(event) =>
+                      changeDealerForm(
+                        "subscriptionExpiresAt",
+                        event.target.value,
+                      )
+                    }
+                    type="date"
+                    required
+                    className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+                  />
+                </label>
+                <label className="space-y-1.5 text-sm font-medium">
+                  Custom Domain (optional)
+                  <input
+                    value={dealerForm.customDomain}
+                    onChange={(event) =>
+                      changeDealerForm("customDomain", event.target.value)
+                    }
+                    maxLength={253}
+                    placeholder="www.example.co.ke"
+                    className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+                  />
+                </label>
+                <label className="space-y-1.5 text-sm font-medium">
+                  Logo URL (optional)
+                  <input
+                    value={dealerForm.logoUrl}
+                    onChange={(event) =>
+                      changeDealerForm("logoUrl", event.target.value)
+                    }
+                    maxLength={2048}
+                    placeholder="https://..."
+                    className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+                  />
+                </label>
+                <label className="space-y-1.5 text-sm font-medium">
+                  Brand Color
+                  <input
+                    value={dealerForm.brandColor}
+                    onChange={(event) =>
+                      changeDealerForm("brandColor", event.target.value)
+                    }
+                    type="color"
+                    required
+                    className="h-10 w-full rounded-lg border bg-background px-2"
+                  />
+                </label>
+                {dealerFormMode.type === "create" && (
+                  <label className="space-y-1.5 text-sm font-medium sm:col-span-2">
+                    Owner Temporary Password (optional)
+                    <input
+                      value={dealerForm.ownerTemporaryPassword}
+                      onChange={(event) =>
+                        changeDealerForm(
+                          "ownerTemporaryPassword",
+                          event.target.value,
+                        )
+                      }
+                      type="text"
+                      autoComplete="off"
+                      minLength={8}
+                      maxLength={128}
+                      placeholder="Leave blank if the owner will use Google sign-in"
+                      className="h-10 w-full rounded-lg border bg-background px-3 font-normal sm:max-w-sm"
+                    />
+                  </label>
+                )}
+                <div className="flex justify-end gap-2 sm:col-span-2">
+                  <button
+                    type="button"
+                    disabled={creatingDealer}
+                    onClick={() => setDealerDialogOpen(false)}
+                    className="h-10 rounded-lg border px-4 text-sm font-semibold disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={creatingDealer}
+                    className="h-10 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-50"
+                  >
+                    {creatingDealer
+                      ? "Saving…"
+                      : dealerFormMode.type === "edit"
+                        ? "Save Changes"
+                        : "Create Yard"}
+                  </button>
+                </div>
+              </form>
+            </DialogContent>
+          </Dialog>
           <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
             <DialogContent>
               <DialogHeader>

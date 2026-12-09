@@ -31,6 +31,15 @@ async function requestLogbookOtp({
       401,
     );
 
+  let actionType: "original_download" | "verification_copy" =
+    "original_download";
+  try {
+    const body = (await request.json()) as { actionType?: unknown };
+    if (body.actionType === "verification_copy")
+      actionType = "verification_copy";
+  } catch {
+    // Existing callers may request the original copy without a JSON body.
+  }
   const otp = String(randomInt(0, 1_000_000)).padStart(6, "0");
   const otpId = randomUUID();
   try {
@@ -83,11 +92,12 @@ async function requestLogbookOtp({
 
         const [otpRow] = await transaction<{ id: string }[]>`
           insert into document_otps (
-            id, yard_id, vehicle_id, requested_by_user_id, otp_hash, expires_at
+            id, yard_id, vehicle_id, requested_by_user_id, otp_hash, expires_at,
+            action_type
           ) values (
             ${otpId}, ${vehicle.yard_id}, ${params.id}, ${actor.userId},
             ${hashLogbookOtp(otpId, otp)},
-            now() + interval '10 minutes'
+            now() + interval '10 minutes', ${actionType}
           )
           returning id
         `;

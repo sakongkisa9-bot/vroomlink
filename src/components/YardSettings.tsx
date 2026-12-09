@@ -697,6 +697,9 @@ export function YardSettings({
                     Role
                   </th>
                   <th scope="col" className="px-4 py-3 font-semibold">
+                    Action
+                  </th>
+                  <th scope="col" className="px-4 py-3 font-semibold">
                     Date and time
                   </th>
                 </tr>
@@ -716,7 +719,16 @@ export function YardSettings({
                     <td className="px-4 py-3">
                       {entry.downloaded_by_role === "OWNER"
                         ? "Owner"
-                        : "Manager"}
+                        : entry.downloaded_by_role === "YARD_MANAGER"
+                          ? "Manager"
+                          : "Buyer"}
+                    </td>
+                    <td className="px-4 py-3">
+                      {entry.action_type === "verification_copy"
+                        ? "NTSA verification copy"
+                        : entry.action_type === "buyer_release"
+                          ? "Buyer logbook release"
+                          : "Original logbook download"}
                     </td>
                     <td className="px-4 py-3">
                       {new Intl.DateTimeFormat("en-KE", {

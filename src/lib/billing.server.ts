@@ -1,11 +1,6 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { getRailwayClient, withRailwayTransaction } from "./railway.server";
-import {
-  billingPlan,
-  calculateSetupFee,
-  planLimitViolations,
-  type PlanTier,
-} from "./billing-plans";
+import { calculateCheckoutBreakdown, type PlanTier } from "./billing-plans";
 import { isValidPaystackEmail } from "./billing-email-validation";
 import { sendBillingReceipt } from "./billing-email";
 
@@ -29,6 +24,9 @@ type CheckoutDetails = {
   targetTier: PlanTier;
   amountKsh: number;
   setupFee: number;
+  setupFeeTotal: number;
+  depositPaid: number;
+  monthlyFee: number;
   phone?: string;
 };
 
@@ -43,11 +41,6 @@ export async function startBillingCheckoutForUser(
   },
   user: { userId: string; workerEmail: string },
 ) {
-  if (input.provider === "paystack")
-    throw new Error(
-      "Card auto-renew is not active yet. Use M-Pesa Paybill for instant activation.",
-    );
-
   const checkout = await withRailwayTransaction(user, async (transaction) => {
     const [owner] = await transaction<
       {
@@ -59,13 +52,14 @@ export async function startBillingCheckoutForUser(
         subscription_status: string;
         period_end: string | null;
         setup_fee_paid: boolean;
+        setup_deposit_paid_kes: number;
         plan_locked_until: string | null;
       }[]
     >`
       select d.id as dealer_id, d.showroom_name, d.slug, w.email, d.plan_tier,
         d.subscription_status,
         coalesce(d.current_period_end, d.subscription_expires_at)::text as period_end,
-        d.setup_fee_paid, d.plan_locked_until::text
+        d.setup_fee_paid, d.setup_deposit_paid_kes, d.plan_locked_until::text
       from workers w join dealers d on d.id = w.dealer_id
       where w.auth_user_id = ${user.userId} and w.is_active
         and w.workspace_role = 'OWNER' and d.is_active
@@ -86,56 +80,16 @@ export async function startBillingCheckoutForUser(
         "Downgrades take effect at the end of the billing period. Use Schedule downgrade instead.",
       );
     }
-    if (tierChange < 0) {
-      const [usage] = await transaction<
-        {
-          active_vehicles: number;
-          managers: number;
-          salespeople: number;
-          brokers: number;
-        }[]
-      >`
-        select
-          (select count(*)::integer from cars c where c.dealer_id = ${owner.dealer_id}
-            and c.deleted_at is null and not exists (
-              select 1 from vehicle_sales vs where vs.car_id = c.id
-            )) as active_vehicles,
-          count(*) filter (where workspace_role = 'YARD_MANAGER')::integer as managers,
-          count(*) filter (where workspace_role = 'SALESPERSON')::integer as salespeople,
-          count(*) filter (where workspace_role = 'BROKER')::integer as brokers
-        from workers where dealer_id = ${owner.dealer_id} and is_active
-      `;
-      const violations = planLimitViolations(input.planTier, {
-        activeVehicles: usage!.active_vehicles,
-        managers: usage!.managers,
-        salespeople: usage!.salespeople,
-        brokers: usage!.brokers,
-      });
-      if (violations.length) {
-        const messages = [...violations];
-        if (input.planTier === "growth" && usage!.active_vehicles > 35) {
-          messages.splice(
-            0,
-            messages.length,
-            `You have ${usage!.active_vehicles} active vehicles; archive excess vehicles after unlocking or choose Pro Yard for unlimited stock`,
-            ...violations.filter(
-              (violation) => !violation.startsWith("archive or sell vehicles"),
-            ),
-          );
-        }
-        throw new Error(`Cannot choose this plan yet: ${messages.join("; ")}.`);
-      }
-    }
     const billingEmail = input.billingEmail?.trim() || owner.email;
     if (input.provider === "paystack" && !isValidPaystackEmail(billingEmail))
       throw new Error("Enter a valid billing email address for Paystack.");
-    const target = billingPlan(input.planTier);
-    const setupFee = calculateSetupFee(
-      owner.plan_tier,
+    const breakdown = calculateCheckoutBreakdown(
       input.planTier,
+      owner.setup_deposit_paid_kes,
       owner.setup_fee_paid,
     );
-    const amountKsh = target.monthlyKsh + setupFee;
+    const setupFee = breakdown.remainingSetupKes;
+    const amountKsh = breakdown.totalDueTodayKes;
     const [attempt] = await transaction<{ id: string }[]>`
       insert into billing_payment_attempts (
         yard_id, provider, plan_tier, amount_kes, setup_fee_component_kes
@@ -154,6 +108,9 @@ export async function startBillingCheckoutForUser(
       targetTier: input.planTier,
       amountKsh,
       setupFee,
+      setupFeeTotal: breakdown.setupFeeKes,
+      depositPaid: breakdown.depositPaidKes,
+      monthlyFee: breakdown.firstMonthKes,
       ...(input.phone ? { phone: input.phone } : {}),
     };
   });
@@ -279,6 +236,10 @@ export async function initializeBillingPayment(
         provider,
         checkoutRequestId: result.CheckoutRequestID,
         amountKsh: checkout.amountKsh,
+        setupFeeTotalKes: checkout.setupFeeTotal,
+        depositPaidKes: checkout.depositPaid,
+        remainingSetupKes: checkout.setupFee,
+        monthlyFeeKes: checkout.monthlyFee,
         sandboxSimulationEnabled: isMpesaSimulationEnabled(),
         message: "Check your phone and enter your M-Pesa PIN.",
       };
@@ -315,6 +276,9 @@ export async function initializeBillingPayment(
             yard_slug: checkout.yardSlug,
             plan_tier: checkout.targetTier,
             setup_fee_kes: checkout.setupFee,
+            setup_fee_total_kes: checkout.setupFeeTotal,
+            deposit_paid_kes: checkout.depositPaid,
+            monthly_fee_kes: checkout.monthlyFee,
             custom_fields: [
               {
                 display_name: "Yard",
@@ -455,7 +419,7 @@ export async function completeBillingAttempt(input: {
         plan_locked_until = case when ${isUpgrade}
           then ${new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000).toISOString()}
           else plan_locked_until end,
-        setup_fee_paid = setup_fee_paid or ${Number(attempt.setup_fee_component_kes) > 0},
+        setup_fee_paid = true,
         billing_provider = ${input.provider},
         updated_at = now()
       where id = ${attempt.yard_id}

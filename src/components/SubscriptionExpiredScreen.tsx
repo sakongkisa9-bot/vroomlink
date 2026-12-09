@@ -13,17 +13,19 @@ export function SubscriptionExpiredScreen({
   return (
     <PortalShell
       yardSlug={yardSlug}
-      title={owner ? "Subscription expired" : "Workspace locked"}
+      title={
+        owner ? "Subscription Ended — Choose a Plan & Pay" : "Workspace locked"
+      }
       description={yardName ? `${yardName} workspace` : "Yard workspace"}
     >
       <section
         role="status"
         className="mx-auto max-w-3xl space-y-4 border border-red-200 bg-red-50 p-6 text-red-950"
       >
-        <h2 className="text-xl font-bold">Subscription expired</h2>
+        <h2 className="text-xl font-bold">Subscription Ended</h2>
         <p>
           {owner
-            ? "Your yard workspace is locked. Renew your selected plan to restore access."
+            ? "Your yard workspace is locked. Choose any plan and pay by M-Pesa or card to restore access."
             : "This yard workspace is locked because its subscription is inactive. Ask the owner to renew the subscription."}
         </p>
         {owner ? (

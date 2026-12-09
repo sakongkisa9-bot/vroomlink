@@ -2,7 +2,11 @@ import { Download, Printer } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
-import { BILLING_PLANS, type PlanTier } from "@/lib/billing-plans";
+import {
+  BILLING_PLANS,
+  calculateCheckoutBreakdown,
+  type PlanTier,
+} from "@/lib/billing-plans";
 import {
   cancelScheduledBillingDowngrade,
   getBillingDashboard,
@@ -185,7 +189,6 @@ export function BillingPanel({
 
   async function submitCheckout() {
     if (!selectedTier) return;
-    if (method === "paystack") return;
     if (method === "mpesa" && !phone) {
       toast.error("Enter the M-Pesa phone number for the STK prompt.");
       return;
@@ -325,6 +328,14 @@ export function BillingPanel({
   const currentPlan = BILLING_PLANS.find(
     (plan) => plan.tier === dashboard.plan_tier,
   );
+  const selectedPlan = BILLING_PLANS.find((plan) => plan.tier === selectedTier);
+  const checkoutBreakdown = selectedTier
+    ? calculateCheckoutBreakdown(
+        selectedTier,
+        dashboard.setup_deposit_paid_kes,
+        dashboard.setup_fee_paid,
+      )
+    : null;
 
   return (
     <div className="space-y-8">
@@ -564,8 +575,30 @@ export function BillingPanel({
               verified on the server.
             </DialogDescription>
           </DialogHeader>
-          {selectedTier && (
+          {selectedTier && selectedPlan && (
             <div className="space-y-4">
+              {selectedPlan && (
+                <div className="rounded-lg border bg-muted/40 p-3 text-sm">
+                  <p>
+                    Setup Fee (KSh{" "}
+                    {checkoutBreakdown?.setupFeeKes.toLocaleString("en-KE")}) -
+                    Deposit Paid (KSh{" "}
+                    {checkoutBreakdown?.depositPaidKes.toLocaleString("en-KE")})
+                    = Remaining Setup (KSh{" "}
+                    {checkoutBreakdown?.remainingSetupKes.toLocaleString(
+                      "en-KE",
+                    )}
+                    ) + First Month (KSh{" "}
+                    {checkoutBreakdown?.firstMonthKes.toLocaleString("en-KE")})
+                  </p>
+                  <p className="mt-1 font-bold">
+                    Total due today: KSh{" "}
+                    {checkoutBreakdown?.totalDueTodayKes.toLocaleString(
+                      "en-KE",
+                    )}
+                  </p>
+                </div>
+              )}
               <Tabs
                 value={method}
                 onValueChange={(value) => setMethod(value as PaymentMethod)}
@@ -596,13 +629,7 @@ export function BillingPanel({
                   value="paystack"
                   className="pt-3 text-sm text-slate-600"
                 >
-                  <p
-                    role="status"
-                    className="inline-flex max-w-full rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-medium leading-5 text-amber-900"
-                  >
-                    Card Auto-Renew — Activating Soon (Use M-Pesa Paybill for
-                    instant activation)
-                  </p>
+                  <p>Pay securely by card through Paystack.</p>
                 </TabsContent>
               </Tabs>
               {sandboxPayment && (
@@ -626,7 +653,7 @@ export function BillingPanel({
               <div className="border-t border-slate-200 pt-4">
                 <button
                   type="button"
-                  disabled={submitting || method === "paystack"}
+                  disabled={submitting}
                   onClick={() => void submitCheckout()}
                   className="h-11 w-full bg-teal-700 px-4 font-bold text-white hover:bg-teal-800 disabled:opacity-50"
                 >
@@ -634,7 +661,7 @@ export function BillingPanel({
                     ? "Starting checkout…"
                     : method === "mpesa"
                       ? "Send M-Pesa prompt"
-                      : "Card auto-renew activating soon"}
+                      : "Continue to Paystack"}
                 </button>
               </div>
             </div>

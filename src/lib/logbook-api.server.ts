@@ -43,12 +43,9 @@ export async function assertLogbookWorker(
       and w.auth_user_id = ${userId}
       and w.is_active
       and d.is_active
-      and (
-        (d.subscription_status in ('trial', 'active')
-          and coalesce(d.current_period_end, d.subscription_expires_at) > now())
-        or (d.subscription_status = 'past_due'
-          and coalesce(d.current_period_end, d.subscription_expires_at) > now() - interval '3 days')
-      )
+      and d.subscription_status in ('trial', 'active')
+      and (coalesce(d.current_period_end, d.subscription_expires_at) > now()
+        or (d.subscription_status = 'active' and d.current_period_end is null))
       and w.workspace_role in ('OWNER', 'YARD_MANAGER')
     limit 1
   `;

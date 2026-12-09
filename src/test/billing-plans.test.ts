@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   BILLING_PLANS,
+  calculateCheckoutBreakdown,
   calculateSetupFee,
   DEFAULT_PLAN_TIER,
   PLAN_LIMITS,
@@ -29,6 +30,32 @@ describe("VroomLink billing plans", () => {
     expect(calculateSetupFee("growth", "pro", true)).toBe(13000);
     expect(calculateSetupFee("growth", "enterprise", true)).toBe(33000);
     expect(calculateSetupFee("growth", "growth", true)).toBe(0);
+  });
+
+  it("subtracts a recorded setup deposit and adds the first month to checkout", () => {
+    expect(calculateCheckoutBreakdown("growth", 3000, false)).toEqual({
+      setupFeeKes: 12000,
+      depositPaidKes: 3000,
+      remainingSetupKes: 9000,
+      firstMonthKes: 8500,
+      totalDueTodayKes: 17500,
+    });
+    expect(
+      calculateCheckoutBreakdown("enterprise", 50000, false),
+    ).toMatchObject({
+      remainingSetupKes: 0,
+      totalDueTodayKes: 22000,
+    });
+  });
+
+  it("does not charge setup again after the setup fee has been paid", () => {
+    expect(calculateCheckoutBreakdown("pro", 0, true)).toEqual({
+      setupFeeKes: 25000,
+      depositPaidKes: 25000,
+      remainingSetupKes: 0,
+      firstMonthKes: 14000,
+      totalDueTodayKes: 14000,
+    });
   });
 
   it("enforces Growth inventory and role limits while Pro and Enterprise are unlimited", () => {
