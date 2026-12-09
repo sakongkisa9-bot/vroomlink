@@ -58,7 +58,6 @@ import {
   VEHICLE_IMAGE_MAX_BYTES,
   VEHICLE_IMAGE_MAX_COUNT,
   isVehicleImageFile,
-  isVehicleImageContentType,
   uploadVehicleImages,
   vehicleErrorMessage,
   vehicleImageIdFromUrl,
@@ -2729,14 +2728,13 @@ function CostingDialog({
           const response = await fetch(image, { credentials: "same-origin" });
           if (!response.ok) throw new Error("Could not copy a vehicle photo.");
           const blob = await response.blob();
-          if (!isVehicleImageContentType(blob.type))
-            throw new Error("A vehicle photo has an unsupported image type.");
+          const contentType = blob.type.toLowerCase();
           const extension =
-            blob.type === "image/jpeg"
-              ? "jpg"
-              : blob.type === "image/png"
-                ? "png"
-                : "webp";
+            contentType === "image/png"
+              ? "png"
+              : contentType === "image/webp"
+                ? "webp"
+                : "jpg";
           return new File([blob], `vehicle-photo-${index + 1}.${extension}`, {
             type: blob.type,
           });
