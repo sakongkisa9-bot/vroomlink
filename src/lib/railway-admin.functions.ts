@@ -893,11 +893,14 @@ export const updateDealerCar = createServerFn({ method: "POST" })
         { plan_tier: PlanTier; scheduled_plan_tier: PlanTier | null }[]
       >`
         select plan_tier, scheduled_plan_tier from dealers
-        where id = ${dealerId} for update
+        where id = ${data.dealerId ?? dealerId}
+          and public.current_active_yard_member_role(id)
+            in ('owner', 'manager', 'yard_manager')
+        for update
       `;
       if (!dealerPlan) {
         console.error("[Vehicle Save] Yard not found", {
-          incomingYardId: data.dealerId,
+          incomingYardId: data.dealerId ?? dealerId,
           vehicleId: data.carId,
           userEmail: actor.workerEmail,
         });
