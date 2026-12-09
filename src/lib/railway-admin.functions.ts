@@ -556,27 +556,21 @@ async function assertDealerWorker(
   workerEmail?: string,
 ) {
   const useCurrentSubscriptionFields = workerEmail !== undefined;
-  const canMatchOwnerEmail = Boolean(workerEmail && workerEmail !== "unknown");
+  const canMatchWorkerEmail = Boolean(workerEmail && workerEmail !== "unknown");
+  await transaction`select link_authenticated_worker_identity()`;
   const rows = await transaction`
     select w.id, w.auth_user_id, w.email, w.workspace_role
     from workers w
     join dealers d on d.id = w.dealer_id
     where w.dealer_id = ${dealerId}
       and (
-        (w.auth_user_id = ${userId} and w.is_active)
+        w.auth_user_id = ${userId}
         or (
-          ${canMatchOwnerEmail}
+          ${canMatchWorkerEmail}
           and lower(w.email) = lower(${workerEmail ?? ""})
-          and (
-            (${allowedRoles.includes("OWNER")} and w.workspace_role = 'OWNER')
-            or (
-              ${allowedRoles.includes("YARD_MANAGER")}
-              and w.workspace_role = 'YARD_MANAGER'
-              and w.is_active
-            )
-          )
         )
       )
+      and w.is_active = true
       and (
         (
           ${useCurrentSubscriptionFields}
@@ -592,10 +586,10 @@ async function assertDealerWorker(
         )
       )
       and (
-        (${allowedRoles.includes("OWNER")} and w.workspace_role = 'OWNER')
-        or (${allowedRoles.includes("YARD_MANAGER")} and w.workspace_role = 'YARD_MANAGER')
-        or (${allowedRoles.includes("SALESPERSON")} and w.workspace_role = 'SALESPERSON')
-        or (${allowedRoles.includes("BROKER")} and w.workspace_role = 'BROKER')
+        (${allowedRoles.includes("OWNER")} and lower(w.workspace_role::text) = 'owner')
+        or (${allowedRoles.includes("YARD_MANAGER")} and lower(w.workspace_role::text) in ('manager', 'yard_manager'))
+        or (${allowedRoles.includes("SALESPERSON")} and lower(w.workspace_role::text) = 'salesperson')
+        or (${allowedRoles.includes("BROKER")} and lower(w.workspace_role::text) = 'broker')
       )
     limit 1
   `;
@@ -619,26 +613,19 @@ async function resolveCurrentDealerId(
   if (requestedDealerId) return requestedDealerId;
 
   const useCurrentSubscriptionFields = workerEmail !== undefined;
-  const canMatchOwnerEmail = Boolean(workerEmail && workerEmail !== "unknown");
+  const canMatchWorkerEmail = Boolean(workerEmail && workerEmail !== "unknown");
   const [membership] = await transaction<{ dealer_id: string }[]>`
     select w.dealer_id
     from workers w
     join dealers d on d.id = w.dealer_id
     where (
-      (w.auth_user_id = ${userId} and w.is_active)
+      w.auth_user_id = ${userId}
       or (
-        ${canMatchOwnerEmail}
+        ${canMatchWorkerEmail}
         and lower(w.email) = lower(${workerEmail ?? ""})
-        and (
-          (${allowedRoles.includes("OWNER")} and w.workspace_role = 'OWNER')
-          or (
-            ${allowedRoles.includes("YARD_MANAGER")}
-            and w.workspace_role = 'YARD_MANAGER'
-            and w.is_active
-          )
-        )
       )
     )
+      and w.is_active = true
       and (
         (
           ${useCurrentSubscriptionFields}
@@ -654,10 +641,10 @@ async function resolveCurrentDealerId(
         )
       )
       and (
-        (${allowedRoles.includes("OWNER")} and w.workspace_role = 'OWNER')
-        or (${allowedRoles.includes("YARD_MANAGER")} and w.workspace_role = 'YARD_MANAGER')
-        or (${allowedRoles.includes("SALESPERSON")} and w.workspace_role = 'SALESPERSON')
-        or (${allowedRoles.includes("BROKER")} and w.workspace_role = 'BROKER')
+        (${allowedRoles.includes("OWNER")} and lower(w.workspace_role::text) = 'owner')
+        or (${allowedRoles.includes("YARD_MANAGER")} and lower(w.workspace_role::text) in ('manager', 'yard_manager'))
+        or (${allowedRoles.includes("SALESPERSON")} and lower(w.workspace_role::text) = 'salesperson')
+        or (${allowedRoles.includes("BROKER")} and lower(w.workspace_role::text) = 'broker')
       )
     order by w.created_at asc
     limit 1
@@ -713,6 +700,7 @@ export const createCarWithImportCosts = createServerFn({ method: "POST" })
       );
     const actor = principal(context);
     return withRailwayTransaction(actor, async (transaction) => {
+      await transaction`select link_authenticated_worker_identity()`;
       const [dealer] = await transaction<
         {
           dealer_id: string;
@@ -730,18 +718,16 @@ export const createCarWithImportCosts = createServerFn({ method: "POST" })
           d.current_period_end::text
         from workers w
         join dealers d on d.id = w.dealer_id
-        where (
-          (w.auth_user_id = ${actor.userId} and w.is_active
-            and w.workspace_role in ('OWNER', 'YARD_MANAGER'))
-          or (
-            ${actor.workerEmail !== "unknown"}
-            and lower(w.email) = lower(${actor.workerEmail})
-            and (
-              w.workspace_role = 'OWNER'
-              or (w.workspace_role = 'YARD_MANAGER' and w.is_active)
+        where w.dealer_id = d.id
+          and (
+            w.auth_user_id = ${actor.userId}
+            or (
+              ${actor.workerEmail !== "unknown"}
+              and lower(w.email) = lower(${actor.workerEmail})
             )
           )
-        )
+          and lower(w.workspace_role::text) in ('owner', 'manager', 'yard_manager')
+          and w.is_active = true
           and (${data.dealerId ?? null}::uuid is null or d.id = ${data.dealerId ?? null})
         order by (w.auth_user_id = ${actor.userId}) desc nulls last,
           (d.subscription_status in ('trial', 'active')
