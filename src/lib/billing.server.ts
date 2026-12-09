@@ -346,6 +346,7 @@ export async function completeBillingAttempt(input: {
         setup_fee_component_kes: string;
         status: string;
         plan_tier_current: PlanTier;
+        subscription_status: string;
         current_period_end: Date | null;
         scheduled_plan_tier: PlanTier | null;
         setup_fee_paid: boolean;
@@ -355,7 +356,8 @@ export async function completeBillingAttempt(input: {
     >`
       select a.id, a.yard_id, a.plan_tier, a.amount_kes::text,
         a.setup_fee_component_kes::text, a.status, d.plan_tier as plan_tier_current,
-        d.current_period_end, d.scheduled_plan_tier, d.setup_fee_paid,
+        d.subscription_status, d.current_period_end, d.scheduled_plan_tier,
+        d.setup_fee_paid,
         w.email, d.showroom_name
       from billing_payment_attempts a
       join dealers d on d.id = a.yard_id
@@ -385,6 +387,12 @@ export async function completeBillingAttempt(input: {
       : now;
     const requestedTier = attempt.plan_tier;
     const nextTier = requestedTier;
+    const scheduleDowngrade =
+      attempt.subscription_status === "active" &&
+      attempt.current_period_end !== null &&
+      attempt.current_period_end > now &&
+      tierOrder.indexOf(attempt.plan_tier_current) >
+        tierOrder.indexOf(requestedTier);
     const isUpgrade =
       tierOrder.indexOf(nextTier) >
       tierOrder.indexOf(attempt.plan_tier_current);
@@ -411,8 +419,8 @@ export async function completeBillingAttempt(input: {
     if (!invoice) throw new Error("Could not save the billing invoice.");
     await transaction`
       update dealers set
-        plan_tier = ${nextTier},
-        scheduled_plan_tier = null,
+        plan_tier = ${scheduleDowngrade ? attempt.plan_tier_current : nextTier},
+        scheduled_plan_tier = ${scheduleDowngrade ? nextTier : null},
         subscription_status = 'active',
         current_period_end = ${periodEnd.toISOString()},
         subscription_expires_at = ${periodEnd.toISOString()},

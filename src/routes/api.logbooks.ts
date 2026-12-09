@@ -7,6 +7,7 @@ import {
 } from "@/lib/logbook-api.server";
 import { isLogbookContentType, LOGBOOK_MAX_BYTES } from "@/lib/logbook";
 import { withRailwayTransaction } from "@/lib/railway.server";
+import { VEHICLE_SUBSCRIPTION_INACTIVE_CODE } from "@/lib/vehicle-images";
 
 function json(body: unknown, status: number) {
   return Response.json(body, { status });
@@ -68,7 +69,26 @@ async function uploadLogbook({ request }: { request: Request }) {
           yardId,
           actor.userId,
         );
-        if (!worker) throw new Error("LOGBOOK_ACCESS_DENIED");
+        if (!worker) {
+          const [inactiveManager] = await transaction<{ found: boolean }[]>`
+            select true as found
+            from workers w
+            join dealers d on d.id = w.dealer_id
+            where w.dealer_id = ${yardId}
+              and w.auth_user_id = ${actor.userId}
+              and w.is_active
+              and w.workspace_role = 'YARD_MANAGER'
+              and not (
+                d.is_active
+                and d.subscription_status in ('trial', 'active')
+                and (d.current_period_end is null or d.current_period_end > now())
+              )
+            limit 1
+          `;
+          if (inactiveManager)
+            throw new Error(VEHICLE_SUBSCRIPTION_INACTIVE_CODE);
+          throw new Error("LOGBOOK_ACCESS_DENIED");
+        }
         const [stored] = await transaction<{ id: string }[]>`
           insert into private_logbook_files (yard_id, content_type, data)
           values (${yardId}, ${file.type}, ${bytes})
@@ -80,6 +100,11 @@ async function uploadLogbook({ request }: { request: Request }) {
     );
     return json({ url }, 201);
   } catch (error) {
+    if (
+      error instanceof Error &&
+      error.message === VEHICLE_SUBSCRIPTION_INACTIVE_CODE
+    )
+      return json({ error: VEHICLE_SUBSCRIPTION_INACTIVE_CODE }, 403);
     if (error instanceof Error && error.message === "LOGBOOK_ACCESS_DENIED")
       return json(
         { error: "Owner or manager access to this yard is required." },

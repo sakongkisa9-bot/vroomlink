@@ -59,6 +59,7 @@ import {
   VEHICLE_IMAGE_MAX_COUNT,
   isVehicleImageContentType,
   uploadVehicleImages,
+  vehicleErrorMessage,
   vehicleImageIdFromUrl,
 } from "@/lib/vehicle-images";
 import {
@@ -1318,7 +1319,7 @@ function EditVehicleDialog({
         error instanceof TypeError && error.message === "Failed to fetch"
           ? "Could not reach the server while updating the vehicle. Check your connection and try again."
           : error instanceof Error
-            ? error.message
+            ? vehicleErrorMessage(error.message)
             : "Could not update vehicle.",
       );
     } finally {
@@ -1374,7 +1375,7 @@ function EditVehicleDialog({
                 </div>
                 <input
                   type="file"
-                  accept="image/jpeg,image/png,image/webp"
+                  accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
                   multiple
                   onChange={(event) => {
                     const selected = Array.from(
@@ -2796,7 +2797,7 @@ function CostingDialog({
         error instanceof TypeError && error.message === "Failed to fetch"
           ? "Could not reach the server while saving the vehicle. Check your connection and try again."
           : error instanceof Error
-            ? error.message
+            ? vehicleErrorMessage(error.message)
             : "Could not save vehicle. Sign in as an authorized dealer manager.",
       );
     } finally {
@@ -2879,7 +2880,7 @@ function CostingDialog({
                   )}
                   <input
                     type="file"
-                    accept="image/jpeg,image/png,image/webp"
+                    accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
                     multiple
                     onChange={(event) => {
                       addImageFiles(event.currentTarget.files);
@@ -2888,7 +2889,7 @@ function CostingDialog({
                     className="block w-full rounded-lg border bg-background px-3 py-2 font-normal file:mr-3 file:rounded-md file:border-0 file:bg-muted file:px-3 file:py-1.5 file:text-sm file:font-medium"
                   />
                   <span className="block text-xs font-normal text-muted-foreground">
-                    JPEG, PNG, or WebP · up to 10 MB each · maximum 12 images
+                    JPG, JPEG, PNG or WEBP · up to 10 MB each · maximum 12 images
                   </span>
                 </label>
                 {imageFiles.length > 0 && (

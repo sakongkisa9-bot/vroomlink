@@ -4,6 +4,7 @@ import { withRailwayTransaction } from "@/lib/railway.server";
 import {
   VEHICLE_IMAGE_MAX_BYTES,
   VEHICLE_IMAGE_MAX_COUNT,
+  VEHICLE_SUBSCRIPTION_INACTIVE_CODE,
   isVehicleImageContentType,
 } from "@/lib/vehicle-images";
 
@@ -79,21 +80,31 @@ async function uploadImages({ request }: { request: Request }) {
     const ids = await withRailwayTransaction(
       { userId: session.user.id, workerEmail: session.user.email },
       async (transaction) => {
-        const [membership] = await transaction<{ dealer_id: string }[]>`
-          select w.dealer_id
+        const [membership] = await transaction<{
+          dealer_id: string;
+          workspace_role: string;
+          subscription_active: boolean;
+        }[]>`
+          select w.dealer_id, w.workspace_role,
+            d.is_active and d.subscription_status in ('trial', 'active')
+              and (d.current_period_end is null or d.current_period_end > now())
+              as subscription_active
           from workers w
           join dealers d on d.id = w.dealer_id
           where w.auth_user_id = ${session.user.id}
             and w.is_active
-            and d.is_active
-            and d.subscription_status in ('trial', 'active')
-            and (coalesce(d.current_period_end, d.subscription_expires_at) > now()
-              or (d.subscription_status = 'active' and d.current_period_end is null))
             and w.workspace_role in ('OWNER', 'YARD_MANAGER', 'SALESPERSON')
-          order by w.created_at asc
+          order by (d.is_active and d.subscription_status in ('trial', 'active')
+            and (d.current_period_end is null or d.current_period_end > now())) desc,
+            w.created_at asc
           limit 1
         `;
         if (!membership) throw new Error("NO_YARD_ACCESS");
+        if (!membership.subscription_active) {
+          if (membership.workspace_role === "YARD_MANAGER")
+            throw new Error(VEHICLE_SUBSCRIPTION_INACTIVE_CODE);
+          throw new Error("NO_YARD_ACCESS");
+        }
 
         const inserted: string[] = [];
         for (const image of prepared) {
@@ -112,6 +123,11 @@ async function uploadImages({ request }: { request: Request }) {
   } catch (error) {
     if (error instanceof Error && error.message === "NO_YARD_ACCESS")
       return json({ error: "Your account is not an active yard worker." }, 403);
+    if (
+      error instanceof Error &&
+      error.message === VEHICLE_SUBSCRIPTION_INACTIVE_CODE
+    )
+      return json({ error: VEHICLE_SUBSCRIPTION_INACTIVE_CODE }, 403);
     console.error("Vehicle image upload failed", error);
     return json({ error: "Could not store vehicle images." }, 500);
   }

@@ -14,6 +14,7 @@ import { getRailwayClient, withRailwayTransaction } from "./railway.server";
 import { billingPlan, type PlanTier } from "./billing-plans";
 import { setResponseStatus } from "@tanstack/react-start/server";
 import { logbookFileIdFromUrl } from "./logbook";
+import { VEHICLE_SUBSCRIPTION_INACTIVE_CODE } from "./vehicle-images";
 
 const uuid = z.string().uuid();
 const money = z.number().int().safe().nonnegative();
@@ -660,35 +661,46 @@ export const createCarWithImportCosts = createServerFn({ method: "POST" })
       );
     const actor = principal(context);
     return withRailwayTransaction(actor, async (transaction) => {
-      const dealerId = await resolveCurrentDealerId(
-        transaction,
-        actor.userId,
-        data.dealerId,
-        ["OWNER", "YARD_MANAGER"],
-      );
-      const worker = await assertDealerWorker(
-        transaction,
-        dealerId,
-        actor.userId,
-        ["OWNER", "YARD_MANAGER"],
-      );
       const [dealer] = await transaction<
         {
+          dealer_id: string;
+          workspace_role: "OWNER" | "YARD_MANAGER";
           plan_tier: PlanTier;
           scheduled_plan_tier: PlanTier | null;
-          active: boolean;
+          subscription_status: string;
+          current_period_end: string | null;
         }[]
       >`
-        select plan_tier, scheduled_plan_tier,
-          is_active and subscription_status in ('trial', 'active')
-          and (
-            coalesce(current_period_end, subscription_expires_at) > now()
-            or (subscription_status = 'active' and current_period_end is null)
-          ) as active
-        from dealers where id = ${dealerId} for update
+        select d.id as dealer_id, w.workspace_role, d.plan_tier,
+          d.scheduled_plan_tier, d.subscription_status,
+          d.current_period_end::text
+        from workers w
+        join dealers d on d.id = w.dealer_id
+        where w.auth_user_id = ${actor.userId}
+          and w.is_active
+          and w.workspace_role in ('OWNER', 'YARD_MANAGER')
+          and (${data.dealerId ?? null}::uuid is null or d.id = ${data.dealerId ?? null})
+        order by (d.subscription_status in ('trial', 'active')
+          and (d.current_period_end is null or d.current_period_end > now())) desc,
+          w.created_at asc
+        limit 1
+        for update of d
       `;
-      if (!dealer?.active)
-        throw new Error("Dealer subscription is expired or inactive.");
+      if (!dealer)
+        throw new Error("Unauthorized: active dealer membership required.");
+      const dealerId = dealer.dealer_id;
+      const currentPeriodIsValid =
+        !dealer.current_period_end ||
+        new Date(dealer.current_period_end) > new Date();
+      if (
+        !["active", "trial"].includes(dealer.subscription_status) ||
+        !currentPeriodIsValid
+      )
+        throw new Error(
+          dealer.workspace_role === "YARD_MANAGER"
+            ? VEHICLE_SUBSCRIPTION_INACTIVE_CODE
+            : "Dealer subscription is expired or inactive.",
+        );
 
       const enforcedTier = dealer.scheduled_plan_tier ?? dealer.plan_tier;
       const plan = billingPlan(enforcedTier);

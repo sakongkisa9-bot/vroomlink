@@ -5,8 +5,11 @@ export const VEHICLE_IMAGE_TYPES = [
 ] as const;
 export const VEHICLE_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 export const VEHICLE_IMAGE_MAX_COUNT = 12;
+export const VEHICLE_SUBSCRIPTION_INACTIVE_CODE = "YARD_SUBSCRIPTION_INACTIVE";
 const VEHICLE_IMAGE_MAX_COMPRESSED_BYTES = 400 * 1024;
 const VEHICLE_IMAGE_MAX_WIDTH = 1400;
+const VEHICLE_MANAGER_SUBSCRIPTION_MESSAGE =
+  "This yard's subscription is currently inactive. Please ask the Yard Owner to renew billing before adding new vehicles.";
 
 const IMAGE_URL_PREFIX = "/api/vehicle-images/";
 const UUID_PATTERN =
@@ -16,6 +19,12 @@ export function isVehicleImageContentType(
   value: string,
 ): value is (typeof VEHICLE_IMAGE_TYPES)[number] {
   return (VEHICLE_IMAGE_TYPES as readonly string[]).includes(value);
+}
+
+export function vehicleErrorMessage(message: string): string {
+  return message === VEHICLE_SUBSCRIPTION_INACTIVE_CODE
+    ? VEHICLE_MANAGER_SUBSCRIPTION_MESSAGE
+    : message;
 }
 
 async function canvasBlob(
@@ -29,12 +38,31 @@ async function canvasBlob(
   return blob;
 }
 
+async function readOriginalImage(file: File): Promise<File> {
+  if (
+    file.size > VEHICLE_IMAGE_MAX_BYTES ||
+    !/\.(jpg|jpeg|png|webp)$/i.test(file.name)
+  )
+    throw new Error(`Could not read ${file.name} as an image.`);
+
+  await new Promise<void>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve();
+    reader.onerror = () =>
+      reject(new Error(`Could not read ${file.name} as an image.`));
+    reader.onabort = () =>
+      reject(new Error(`Could not read ${file.name} as an image.`));
+    reader.readAsDataURL(file);
+  });
+  return file;
+}
+
 export async function compressVehicleImage(file: File): Promise<File> {
   let bitmap: ImageBitmap;
   try {
     bitmap = await createImageBitmap(file);
   } catch {
-    throw new Error(`Could not read ${file.name} as an image.`);
+    return readOriginalImage(file);
   }
 
   try {
@@ -65,11 +93,13 @@ export async function compressVehicleImage(file: File): Promise<File> {
       width = Math.round(width * 0.85);
       height = Math.round(height * 0.85);
     }
+  } catch {
+    return await readOriginalImage(file);
   } finally {
     bitmap.close();
   }
 
-  throw new Error(`${file.name} could not be compressed below 400 KB.`);
+  return readOriginalImage(file);
 }
 
 export function vehicleImageIdFromUrl(url: string): string | null {
@@ -120,7 +150,9 @@ export async function uploadVehicleImages(files: File[]): Promise<string[]> {
     error?: string;
   } | null;
   if (!response.ok || !payload?.urls) {
-    throw new Error(payload?.error ?? "Could not upload vehicle images.");
+    throw new Error(
+      vehicleErrorMessage(payload?.error ?? "Could not upload vehicle images."),
+    );
   }
   return payload.urls;
 }
