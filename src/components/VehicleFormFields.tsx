@@ -26,7 +26,7 @@ const BODY_TYPES = [
   "Coupe",
   "Convertible",
 ] as const;
-const DRIVES = ["FWD", "RWD", "4WD", "AWD"] as const;
+const DRIVES = ["2WD", "4WD", "AWD", "FWD", "RWD"] as const;
 const TITLE_STATUSES = [
   "Clean",
   "Pending transfer",
@@ -170,21 +170,27 @@ export function VehicleFormFields({
             className={inputClass}
           />
         </Field>
-        <Field label="Chassis number" wide>
-          <Field label="Registration number" wide>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:col-span-2">
+          <div className="space-y-1.5 text-sm font-medium">
+            <label htmlFor="chassisNumber">Chassis number</label>
             <input
+              id="chassisNumber"
+              name="chassisNumber"
+              defaultValue={vehicle?.chassis_number ?? ""}
+              className={inputClass}
+            />
+          </div>
+          <div className="space-y-1.5 text-sm font-medium">
+            <label htmlFor="registrationNumber">Registration number</label>
+            <input
+              id="registrationNumber"
               name="registrationNumber"
               maxLength={40}
               defaultValue={vehicle?.registration_number ?? ""}
               className={inputClass}
             />
-          </Field>
-          <input
-            name="chassisNumber"
-            defaultValue={vehicle?.chassis_number ?? ""}
-            className={inputClass}
-          />
-        </Field>
+          </div>
+        </div>
       </Section>
 
       <Section title="Stage & yard location">
