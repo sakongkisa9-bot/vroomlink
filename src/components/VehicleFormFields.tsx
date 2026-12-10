@@ -67,7 +67,8 @@ export function VehicleFormFields({
   mediaSlot: ReactNode;
   allowVideoUrl?: boolean;
 }) {
-  const initial = (value: string | undefined) => (vehicle ? (value ?? "") : "");
+  const initial = (value: string | null | undefined) =>
+    vehicle ? (value ?? "") : "";
   const [costs, setCosts] = useState({
     cif: initial(vehicle?.cif_purchase_price),
     duty: initial(vehicle?.kra_import_duty),

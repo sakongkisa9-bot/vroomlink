@@ -47,13 +47,21 @@ import {
   markBrokerCommissionPaid,
   moveVehicleStage,
   recordCompletedVehicleSale,
+  removeDealerWorker,
   resetWorkerPassword,
   resolveAuthenticatedPortalAccess,
+  sendDealerWorkerEmailVerification,
+  setDealerWorkerPhoneVerified,
   setWorkerCommissionRate,
+  updateDealerWorker,
   updateDealerWorkerPhone,
   updateDealerCar,
 } from "@/lib/railway-admin.functions";
 import { formatKsh } from "@/lib/format";
+import {
+  isKenyanPhoneNumber,
+  toKenyanInternationalPhone,
+} from "@/lib/staff-login";
 import {
   VEHICLE_IMAGE_MAX_BYTES,
   VEHICLE_IMAGE_MAX_COUNT,
@@ -146,7 +154,13 @@ export function DealerWorkspace({
   const loadPortalAccess = useServerFn(resolveAuthenticatedPortalAccess);
   const setWorkerActive = useServerFn(setDealerWorkerActive);
   const addWorker = useServerFn(createDealerWorker);
+  const editWorker = useServerFn(updateDealerWorker);
+  const removeWorker = useServerFn(removeDealerWorker);
   const saveWorkerPhone = useServerFn(updateDealerWorkerPhone);
+  const verifyWorkerPhone = useServerFn(setDealerWorkerPhoneVerified);
+  const sendWorkerEmailVerification = useServerFn(
+    sendDealerWorkerEmailVerification,
+  );
   const resetPassword = useServerFn(resetWorkerPassword);
   const [creatingWorker, setCreatingWorker] = useState(false);
   const [updatingWorkerId, setUpdatingWorkerId] = useState<string | null>(null);
@@ -251,9 +265,20 @@ export function DealerWorkspace({
     setCreatingWorker(true);
     try {
       const name = String(form.get("workerName")).trim();
-      const email = String(form.get("workerEmail")).trim();
+      const accountType = String(form.get("accountType"));
+      const email =
+        accountType === "email" ? String(form.get("workerEmail")).trim() : "";
+      const username =
+        accountType === "username"
+          ? String(form.get("workerUsername")).trim().toLowerCase()
+          : "";
       const workspaceRole = String(form.get("workspaceRole"));
       const phone = String(form.get("workerPhone") ?? "").trim();
+      const commissionRatePercent = Number(
+        form.get("workerCommissionRate") ?? 0,
+      );
+      if (accountType !== "email" && accountType !== "username")
+        throw new Error("Choose an email or username sign-in method.");
       if (
         workspaceRole !== "BROKER" &&
         workspaceRole !== "SALESPERSON" &&
@@ -265,9 +290,11 @@ export function DealerWorkspace({
         data: {
           dealerId: liveDashboard.dealerId,
           fullName: name,
-          email,
+          email: email || null,
+          username: username || null,
           workspaceRole,
           phone,
+          commissionRatePercent,
           temporaryPassword:
             String(form.get("temporaryPassword") ?? "") || null,
         },
@@ -281,11 +308,14 @@ export function DealerWorkspace({
                 {
                   id: result.workerId,
                   full_name: name,
-                  email,
+                  email: email || "",
+                  username: username || null,
                   phone,
                   workspace_role: workspaceRole,
                   is_active: true,
-                  commission_rate_percent: "0",
+                  commission_rate_percent: String(commissionRatePercent),
+                  email_verified: false,
+                  phone_verified: false,
                   login_status: result.loginCreated
                     ? ("TEMPORARY_PASSWORD" as const)
                     : ("NOT_SIGNED_IN" as const),
@@ -389,7 +419,14 @@ export function DealerWorkspace({
           ? {
               ...current,
               staff: current.staff.map((worker) =>
-                worker.id === workerId ? { ...worker, phone } : worker,
+                worker.id === workerId
+                  ? {
+                      ...worker,
+                      phone,
+                      phone_verified:
+                        worker.phone === phone ? worker.phone_verified : false,
+                    }
+                  : worker,
               ),
             }
           : current,
@@ -400,6 +437,144 @@ export function DealerWorkspace({
       toast.error(
         error instanceof Error ? error.message : "Could not save phone number.",
       );
+    }
+  }
+
+  async function updateLiveWorker(
+    workerId: string,
+    staff: {
+      fullName: string;
+      workspaceRole: "YARD_MANAGER" | "SALESPERSON" | "BROKER";
+      phone: string;
+      commissionRatePercent: number;
+      isActive: boolean;
+    },
+  ) {
+    if (!liveDashboard) return;
+    setUpdatingWorkerId(workerId);
+    try {
+      await editWorker({
+        data: {
+          dealerId: liveDashboard.dealerId,
+          workerId,
+          ...staff,
+        },
+      });
+      setLiveDashboard((current) =>
+        current
+          ? {
+              ...current,
+              staff: current.staff.map((worker) =>
+                worker.id === workerId
+                  ? {
+                      ...worker,
+                      full_name: staff.fullName,
+                      workspace_role: staff.workspaceRole,
+                      phone: staff.phone,
+                      commission_rate_percent: String(
+                        staff.commissionRatePercent,
+                      ),
+                      phone_verified:
+                        worker.phone === staff.phone
+                          ? worker.phone_verified
+                          : false,
+                      is_active: staff.isActive,
+                    }
+                  : worker,
+              ),
+            }
+          : current,
+      );
+      toast.success("Staff details updated.");
+    } catch (error) {
+      console.error("Could not update dealer staff", error);
+      toast.error(
+        error instanceof Error ? error.message : "Could not update staff.",
+      );
+      throw error;
+    } finally {
+      setUpdatingWorkerId(null);
+    }
+  }
+
+  async function removeLiveWorker(workerId: string) {
+    if (!liveDashboard) return;
+    setUpdatingWorkerId(workerId);
+    try {
+      await removeWorker({
+        data: { dealerId: liveDashboard.dealerId, workerId },
+      });
+      setLiveDashboard((current) =>
+        current
+          ? {
+              ...current,
+              staff: current.staff.filter((worker) => worker.id !== workerId),
+            }
+          : current,
+      );
+      toast.success("Staff member removed. Their sales and leads are preserved.");
+    } catch (error) {
+      console.error("Could not remove dealer staff", error);
+      toast.error(
+        error instanceof Error ? error.message : "Could not remove staff.",
+      );
+      throw error;
+    } finally {
+      setUpdatingWorkerId(null);
+    }
+  }
+
+  async function verifyLiveWorkerPhone(workerId: string) {
+    if (!liveDashboard) return;
+    setUpdatingWorkerId(workerId);
+    try {
+      await verifyWorkerPhone({
+        data: { dealerId: liveDashboard.dealerId, workerId },
+      });
+      setLiveDashboard((current) =>
+        current
+          ? {
+              ...current,
+              staff: current.staff.map((worker) =>
+                worker.id === workerId
+                  ? { ...worker, phone_verified: true }
+                  : worker,
+              ),
+            }
+          : current,
+      );
+      toast.success("WhatsApp phone marked as verified.");
+    } catch (error) {
+      console.error("Could not verify staff WhatsApp phone", error);
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Could not verify the WhatsApp phone.",
+      );
+      throw error;
+    } finally {
+      setUpdatingWorkerId(null);
+    }
+  }
+
+  async function emailVerifyWorker(workerId: string) {
+    if (!liveDashboard) return;
+    setUpdatingWorkerId(workerId);
+    try {
+      await sendWorkerEmailVerification({
+        data: { dealerId: liveDashboard.dealerId, workerId },
+      });
+      toast.success("Verification link sent to the staff member's email.");
+    } catch (error) {
+      console.error("Could not send staff email verification", error);
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Could not send the verification email.",
+      );
+      throw error;
+    } finally {
+      setUpdatingWorkerId(null);
     }
   }
 
@@ -558,6 +733,10 @@ export function DealerWorkspace({
               }
               onUpdateWorkerPhone={updateLiveWorkerPhone}
               onResetPassword={resetStaffPassword}
+              onEditWorker={updateLiveWorker}
+              onRemoveWorker={removeLiveWorker}
+              onVerifyWorkerPhone={verifyLiveWorkerPhone}
+              onSendEmailVerification={emailVerifyWorker}
             />
           ) : expectedRole === "OWNER" && section === "settings" ? (
             <YardSettings
@@ -2305,7 +2484,7 @@ function CommissionRateCell({
         value={value}
         disabled={!canEdit}
         onChange={(event) => setValue(event.target.value)}
-        aria-label="Salesperson commission rate (%)"
+        aria-label="Staff commission rate (%)"
         className="h-8 w-20 rounded-lg border bg-background px-2 text-sm disabled:opacity-50"
       />
       <span className="text-xs text-muted-foreground">%</span>
@@ -2353,9 +2532,10 @@ function WorkerPhoneCell({
         type="tel"
         value={value}
         onChange={(event) => setValue(event.target.value)}
-        aria-label="Broker or salesperson WhatsApp number"
+        aria-label="Staff WhatsApp number"
         title={value.trim() ? undefined : "WhatsApp number not configured yet"}
-        maxLength={24}
+        maxLength={12}
+        pattern="(?:0[17][0-9]{8}|254[17][0-9]{8})"
         disabled={disabled || saving}
         className="h-9 min-w-32 rounded-lg border bg-background px-2 text-xs"
       />
@@ -2370,6 +2550,20 @@ function WorkerPhoneCell({
   );
 }
 
+type StaffTableRow = {
+  id: string;
+  name: string;
+  email: string;
+  username: string | null;
+  phone: string;
+  role: "OWNER" | "YARD_MANAGER" | "SALESPERSON" | "BROKER";
+  is_active: boolean;
+  loginStatus: string | null;
+  commissionRate: string;
+  emailVerified: boolean;
+  phoneVerified: boolean;
+};
+
 function StaffTable({
   liveStaff,
   planTier,
@@ -2382,6 +2576,10 @@ function StaffTable({
   onSetWorkerActive,
   onUpdateWorkerPhone,
   onResetPassword,
+  onEditWorker,
+  onRemoveWorker,
+  onVerifyWorkerPhone,
+  onSendEmailVerification,
 }: {
   liveStaff: Awaited<ReturnType<typeof getDealerDashboard>>["staff"] | null;
   planTier: Awaited<ReturnType<typeof getDealerDashboard>>["planTier"];
@@ -2394,6 +2592,19 @@ function StaffTable({
   onSetWorkerActive: (id: string, isActive: boolean) => void;
   onUpdateWorkerPhone: (id: string, phone: string) => Promise<void>;
   onResetPassword: (id: string, temporaryPassword: string) => Promise<void>;
+  onEditWorker: (
+    id: string,
+    staff: {
+      fullName: string;
+      workspaceRole: "YARD_MANAGER" | "SALESPERSON" | "BROKER";
+      phone: string;
+      commissionRatePercent: number;
+      isActive: boolean;
+    },
+  ) => Promise<void>;
+  onRemoveWorker: (id: string) => Promise<void>;
+  onVerifyWorkerPhone: (id: string) => Promise<void>;
+  onSendEmailVerification: (id: string) => Promise<void>;
 }) {
   const [resetTarget, setResetTarget] = useState<{
     id: string;
@@ -2401,6 +2612,20 @@ function StaffTable({
   } | null>(null);
   const [resetPassword, setResetPassword] = useState("");
   const [resetting, setResetting] = useState(false);
+  const [editTarget, setEditTarget] = useState<StaffTableRow | null>(null);
+  const [removeTarget, setRemoveTarget] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const [testedPhone, setTestedPhone] = useState<{
+    workerId: string;
+    phone: string;
+  } | null>(null);
+  const [newWorkerAccountType, setNewWorkerAccountType] = useState<
+    "email" | "username"
+  >("email");
   const [newWorkerRole, setNewWorkerRole] = useState<
     "YARD_MANAGER" | "SALESPERSON" | "BROKER"
   >("YARD_MANAGER");
@@ -2442,11 +2667,14 @@ function StaffTable({
         id: staff.id,
         name: staff.full_name,
         email: staff.email,
+        username: staff.username,
         phone: staff.phone,
         role: staff.workspace_role,
         is_active: staff.is_active,
         loginStatus: staff.login_status,
         commissionRate: staff.commission_rate_percent,
+        emailVerified: staff.email_verified,
+        phoneVerified: staff.phone_verified,
       }))
     : [];
 
@@ -2467,6 +2695,72 @@ function StaffTable({
       );
     } finally {
       setResetting(false);
+    }
+  }
+
+  async function submitEdit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editTarget) return;
+    const form = new FormData(event.currentTarget);
+    setSavingEdit(true);
+    try {
+      await onEditWorker(editTarget.id, {
+        fullName: String(form.get("editFullName")).trim(),
+        workspaceRole: String(form.get("editRole")) as
+          | "YARD_MANAGER"
+          | "SALESPERSON"
+          | "BROKER",
+        phone: String(form.get("editPhone")).trim(),
+        commissionRatePercent: Number(form.get("editCommission")),
+        isActive: form.get("editStatus") === "active",
+      });
+      setEditTarget(null);
+    } catch (error) {
+      console.error("Could not save edited staff details", error);
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
+  async function confirmRemove() {
+    if (!removeTarget) return;
+    setRemoving(true);
+    try {
+      await onRemoveWorker(removeTarget.id);
+      setRemoveTarget(null);
+    } catch (error) {
+      console.error("Could not remove the staff member", error);
+    } finally {
+      setRemoving(false);
+    }
+  }
+
+  function openWhatsAppTest(staff: (typeof staffRows)[number]) {
+    if (!isKenyanPhoneNumber(staff.phone)) {
+      toast.error(
+        "Save a Kenyan mobile number in 07XXXXXXXX, 01XXXXXXXX, 2547XXXXXXXX, or 2541XXXXXXXX format first.",
+      );
+      return;
+    }
+    const phone = toKenyanInternationalPhone(staff.phone);
+    window.open(`https://wa.me/${phone}`, "_blank", "noopener,noreferrer");
+    setTestedPhone({ workerId: staff.id, phone: staff.phone });
+  }
+
+  async function markPhoneVerified(workerId: string) {
+    try {
+      await onVerifyWorkerPhone(workerId);
+      setTestedPhone(null);
+    } catch (error) {
+      console.error("Could not mark the WhatsApp phone verified", error);
+    }
+  }
+
+  async function sendEmailVerification(workerId: string) {
+    try {
+      await onSendEmailVerification(workerId);
+    } catch (error) {
+      console.error("Could not send staff email verification", error);
     }
   }
 
@@ -2515,12 +2809,63 @@ function StaffTable({
             />
           </label>
           <label className="space-y-1.5 text-sm font-medium">
-            Staff sign-in email
+            Sign-in method
+            <select
+              name="accountType"
+              value={newWorkerAccountType}
+              onChange={(event) =>
+                setNewWorkerAccountType(
+                  event.target.value as "email" | "username",
+                )
+              }
+              className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+            >
+              <option value="email">Email (Google or Password)</option>
+              <option value="username">Username + Password</option>
+            </select>
+          </label>
+          {newWorkerAccountType === "email" ? (
+            <label className="space-y-1.5 text-sm font-medium">
+              Staff sign-in email
+              <input
+                name="workerEmail"
+                type="email"
+                required
+                maxLength={254}
+                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+              />
+            </label>
+          ) : (
+            <label className="space-y-1.5 text-sm font-medium">
+              Username
+              <input
+                name="workerUsername"
+                type="text"
+                required
+                minLength={3}
+                maxLength={32}
+                pattern="[A-Za-z0-9._-]+"
+                autoComplete="off"
+                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+              />
+            </label>
+          )}
+          <label className="space-y-1.5 text-sm font-medium">
+            {newWorkerAccountType === "username"
+              ? "Temporary password"
+              : "Temporary password (optional)"}
             <input
-              name="workerEmail"
-              type="email"
-              required
-              maxLength={254}
+              name="temporaryPassword"
+              type="text"
+              autoComplete="off"
+              required={newWorkerAccountType === "username"}
+              minLength={newWorkerAccountType === "username" ? 8 : undefined}
+              maxLength={128}
+              placeholder={
+                newWorkerAccountType === "username"
+                  ? "At least 8 characters"
+                  : "Leave blank to use Google sign-in"
+              }
               className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
             />
           </label>
@@ -2554,25 +2899,30 @@ function StaffTable({
               </option>
             </select>
           </label>
+          {(selectedWorkerRole === "SALESPERSON" ||
+            selectedWorkerRole === "BROKER") && (
+            <label className="space-y-1.5 text-sm font-medium">
+              Commission (%)
+              <input
+                name="workerCommissionRate"
+                type="number"
+                min="0"
+                max="100"
+                step="0.01"
+                defaultValue="0"
+                required
+                className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+              />
+            </label>
+          )}
           <label className="space-y-1.5 text-sm font-medium">
             WhatsApp phone (brokers / salespeople)
             <input
               name="workerPhone"
               type="tel"
-              maxLength={24}
+              maxLength={12}
+              pattern="(?:0[17][0-9]{8}|254[17][0-9]{8})"
               placeholder="07XXXXXXXX or 2547XXXXXXXX"
-              className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
-            />
-          </label>
-          <label className="space-y-1.5 text-sm font-medium">
-            Temporary password (optional)
-            <input
-              name="temporaryPassword"
-              type="text"
-              autoComplete="off"
-              minLength={8}
-              maxLength={128}
-              placeholder="Leave blank to use Google sign-in"
               className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
             />
           </label>
@@ -2596,10 +2946,10 @@ function StaffTable({
           <thead className="border-b text-xs uppercase tracking-wide text-muted-foreground">
             <tr>
               <th className="px-3 py-3 font-semibold">Name</th>
-              <th className="px-3 py-3 font-semibold">Email</th>
+              <th className="px-3 py-3 font-semibold">Email / Username</th>
               <th className="px-3 py-3 font-semibold">Role</th>
               <th className="px-3 py-3 font-semibold">WhatsApp phone</th>
-              <th className="px-3 py-3 font-semibold">Commission</th>
+              <th className="px-3 py-3 font-semibold">Commission (%)</th>
               <th className="px-3 py-3 font-semibold">Status</th>
               <th className="px-3 py-3 font-semibold">Sign-in</th>
               <th className="px-3 py-3 font-semibold">Action</th>
@@ -2612,7 +2962,35 @@ function StaffTable({
               return (
                 <tr key={staff.id}>
                   <td className="px-3 py-4 font-medium">{staff.name}</td>
-                  <td className="px-3 py-4">{staff.email}</td>
+                  <td className="px-3 py-4">
+                    <p>{staff.username ? staff.username : staff.email}</p>
+                    <span
+                      className={`mt-1 inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${staff.username ? "bg-muted text-muted-foreground" : staff.emailVerified ? "bg-green-100 text-green-800" : "bg-amber-100 text-amber-800"}`}
+                    >
+                      {staff.username
+                        ? "Email N/A"
+                        : staff.emailVerified
+                          ? "Email verified"
+                          : "Email unverified"}
+                    </span>
+                    {!owner &&
+                      !inactive &&
+                      !staff.username &&
+                      !staff.emailVerified && (
+                        <button
+                          type="button"
+                          disabled={
+                            !canManageStaff || updatingWorkerId === staff.id
+                          }
+                          onClick={() => void sendEmailVerification(staff.id)}
+                          className="mt-1 block rounded-lg border px-2 py-1 text-[10px] font-semibold disabled:opacity-50"
+                        >
+                          {updatingWorkerId === staff.id
+                            ? "Sending…"
+                            : "Send verification link"}
+                        </button>
+                      )}
+                  </td>
                   <td className="px-3 py-4">
                     {staff.role === "YARD_MANAGER"
                       ? "Yard manager"
@@ -2623,7 +3001,7 @@ function StaffTable({
                           : "Owner"}
                   </td>
                   <td className="px-3 py-4">
-                    {staff.role === "BROKER" || staff.role === "SALESPERSON" ? (
+                    {!owner ? (
                       <WorkerPhoneCell
                         key={`${staff.id}-${staff.phone}`}
                         workerId={staff.id}
@@ -2632,11 +3010,50 @@ function StaffTable({
                         onSave={onUpdateWorkerPhone}
                       />
                     ) : (
-                      <span className="text-muted-foreground">—</span>
+                      <span className="text-muted-foreground">Not set</span>
+                    )}
+                    <span
+                      className={`mt-1 inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${staff.phoneVerified ? "bg-green-100 text-green-800" : "bg-amber-100 text-amber-800"}`}
+                    >
+                      {staff.phoneVerified ? "Phone verified" : "Phone unverified"}
+                    </span>
+                    {!owner && !inactive && (
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        <button
+                          type="button"
+                          disabled={
+                            !canManageStaff ||
+                            !isKenyanPhoneNumber(staff.phone) ||
+                            staff.phoneVerified ||
+                            updatingWorkerId === staff.id
+                          }
+                          onClick={() => openWhatsAppTest(staff)}
+                          className="rounded-lg border px-2 py-1 text-[10px] font-semibold disabled:opacity-50"
+                        >
+                          Test &amp; Verify WhatsApp
+                        </button>
+                        {testedPhone?.workerId === staff.id &&
+                          testedPhone.phone === staff.phone &&
+                          !staff.phoneVerified && (
+                            <button
+                              type="button"
+                              disabled={
+                                !canManageStaff ||
+                                updatingWorkerId === staff.id
+                              }
+                              onClick={() =>
+                                void markPhoneVerified(staff.id)
+                              }
+                              className="rounded-lg bg-primary px-2 py-1 text-[10px] font-semibold text-primary-foreground disabled:opacity-50"
+                            >
+                              Mark verified
+                            </button>
+                          )}
+                      </div>
                     )}
                   </td>
                   <td className="px-3 py-4">
-                    {staff.role === "SALESPERSON" ? (
+                    {staff.role === "SALESPERSON" || staff.role === "BROKER" ? (
                       <CommissionRateCell
                         key={`${staff.id}-${staff.commissionRate}`}
                         workerId={staff.id}
@@ -2708,6 +3125,32 @@ function StaffTable({
                           Reset password
                         </button>
                       )}
+                      {!owner && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={
+                              !canManageStaff || updatingWorkerId === staff.id
+                            }
+                            onClick={() => setEditTarget(staff)}
+                            className="rounded-lg border px-3 py-2 text-xs font-semibold transition hover:bg-muted disabled:opacity-50"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            disabled={
+                              !canManageStaff || updatingWorkerId === staff.id
+                            }
+                            onClick={() =>
+                              setRemoveTarget({ id: staff.id, name: staff.name })
+                            }
+                            className="rounded-lg border border-destructive/40 px-3 py-2 text-xs font-semibold text-destructive transition hover:bg-destructive/10 disabled:opacity-50"
+                          >
+                            Remove
+                          </button>
+                        </>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -2776,6 +3219,124 @@ function StaffTable({
           </form>
         </DialogContent>
       </Dialog>
+      <Dialog
+        open={editTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && !savingEdit) setEditTarget(null);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Edit {editTarget?.name}</DialogTitle>
+            <DialogDescription>
+              Update this staff member&apos;s profile, role, commission, and
+              access status.
+            </DialogDescription>
+          </DialogHeader>
+          {editTarget && (
+            <form onSubmit={(event) => void submitEdit(event)} className="space-y-3">
+              <label className="block space-y-1 text-sm font-medium">
+                Full Name
+                <input
+                  name="editFullName"
+                  required
+                  minLength={2}
+                  maxLength={160}
+                  defaultValue={editTarget.name}
+                  className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+                />
+              </label>
+              <label className="block space-y-1 text-sm font-medium">
+                Role
+                <select
+                  name="editRole"
+                  required
+                  defaultValue={editTarget.role}
+                  className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+                >
+                  <option value="YARD_MANAGER">Yard manager</option>
+                  <option value="SALESPERSON">Salesperson</option>
+                  <option value="BROKER">Broker</option>
+                </select>
+              </label>
+              <label className="block space-y-1 text-sm font-medium">
+                WhatsApp Phone
+                <input
+                  name="editPhone"
+                  type="tel"
+                  maxLength={12}
+                  pattern="(?:0[17][0-9]{8}|254[17][0-9]{8})"
+                  placeholder="07XXXXXXXX, 01XXXXXXXX, 2547XXXXXXXX, or 2541XXXXXXXX"
+                  defaultValue={editTarget.phone}
+                  className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+                />
+              </label>
+              <label className="block space-y-1 text-sm font-medium">
+                Commission %
+                <input
+                  name="editCommission"
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.01"
+                  required
+                  defaultValue={Number(editTarget.commissionRate)}
+                  className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+                />
+              </label>
+              <label className="block space-y-1 text-sm font-medium">
+                Status
+                <select
+                  name="editStatus"
+                  required
+                  defaultValue={editTarget.is_active ? "active" : "suspended"}
+                  className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+                >
+                  <option value="active">Active</option>
+                  <option value="suspended">Suspended</option>
+                </select>
+              </label>
+              <button
+                type="submit"
+                disabled={savingEdit}
+                className="h-10 w-full rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-50"
+              >
+                {savingEdit ? "Saving…" : "Save changes"}
+              </button>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
+      <AlertDialog
+        open={removeTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && !removing) setRemoveTarget(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Remove {removeTarget?.name}?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              This deactivates the staff account and hides it from this list.
+              Their past sales, leads, and commission history will be preserved.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={removing}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={removing}
+              onClick={(event) => {
+                event.preventDefault();
+                void confirmRemove();
+              }}
+            >
+              {removing ? "Removing…" : "Remove staff"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </section>
   );
 }

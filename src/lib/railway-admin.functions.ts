@@ -15,9 +15,25 @@ import { billingPlan, type PlanTier } from "./billing-plans";
 import { setResponseStatus } from "@tanstack/react-start/server";
 import { logbookFileIdFromUrl } from "./logbook";
 import { VEHICLE_SUBSCRIPTION_INACTIVE_CODE } from "./vehicle-images";
+import {
+  createStaffEmailVerificationToken,
+  sendStaffEmailVerificationEmail,
+} from "./staff-verification.server";
+import {
+  isKenyanPhoneNumber,
+  STAFF_LOGIN_EMAIL_DOMAIN,
+} from "./staff-login";
 
 const uuid = z.string().uuid();
 const money = z.number().int().safe().nonnegative();
+const kenyanPhone = z
+  .string()
+  .trim()
+  .max(12)
+  .refine(
+    (phone) => !phone || isKenyanPhoneNumber(phone),
+    "Enter a Kenyan mobile number: 07XXXXXXXX, 01XXXXXXXX, 2547XXXXXXXX, or 2541XXXXXXXX.",
+  );
 type WorkspaceRole = "OWNER" | "YARD_MANAGER" | "SALESPERSON" | "BROKER";
 const dealPaymentMethods = [
   "MPESA",
@@ -82,7 +98,7 @@ const createCarSchema = z.object({
   portClearanceFees: money,
   flatbedTransport: money,
   brokerWholesalePrice: money,
-  brokerCommissionRatePercent: z.number().min(0).max(100),
+  brokerCommissionRatePercent: z.number().min(0).max(100).nullable(),
 });
 const updateCarSchema = z.object({
   dealerId: uuid.optional(),
@@ -116,7 +132,7 @@ const updateCarSchema = z.object({
   portClearanceFees: money,
   flatbedTransport: money,
   brokerWholesalePrice: money,
-  brokerCommissionRatePercent: z.number().min(0).max(100),
+  brokerCommissionRatePercent: z.number().min(0).max(100).nullable(),
   bayLocation: z.string().trim().max(60).nullable(),
   sourceCountry: z.string().trim().max(80).nullable(),
   sourceSeller: z.string().trim().max(160).nullable(),
@@ -1403,7 +1419,7 @@ export const getBrokerDashboard = createServerFn({ method: "GET" })
           is_reserved: boolean;
           sold_at: string | null;
           wholesale_price: string;
-          broker_commission_rate_percent: string;
+          broker_commission_rate_percent: string | null;
         }[]
       >`
           select c.id, c.brand, c.model, c.year, c.selling_price::text,
@@ -2297,10 +2313,11 @@ export const setWorkerCommissionRate = createServerFn({ method: "POST" })
         update workers
         set commission_rate_percent = ${data.ratePercent}
         where id = ${data.workerId} and dealer_id = ${dealerId}
-          and workspace_role = 'SALESPERSON'
+          and workspace_role in ('SALESPERSON', 'BROKER')
         returning id
       `;
-      if (!worker) throw new Error("Salesperson not found in your yard.");
+      if (!worker)
+        throw new Error("Salesperson or broker not found in your yard.");
       return { workerId: worker.id };
     });
   });
@@ -2313,11 +2330,7 @@ const setDealerWorkerActiveSchema = z.object({
 const updateDealerWorkerPhoneSchema = z.object({
   dealerId: uuid,
   workerId: uuid,
-  phone: z
-    .string()
-    .trim()
-    .max(24)
-    .regex(/^[+()\d\s-]*$/, "Enter a valid phone number."),
+  phone: kenyanPhone,
 });
 
 export const updateDealerWorkerPhone = createServerFn({ method: "POST" })
@@ -2333,14 +2346,138 @@ export const updateDealerWorkerPhone = createServerFn({ method: "POST" })
       ]);
       const [worker] = await transaction<{ id: string }[]>`
         update workers
-        set phone = ${data.phone}
+        set phone = ${data.phone},
+          phone_verified = case when phone <> ${data.phone} then false else phone_verified end
         where id = ${data.workerId} and dealer_id = ${data.dealerId}
-          and workspace_role in ('BROKER', 'SALESPERSON')
+          and workspace_role <> 'OWNER'
+          and deleted_at is null
         returning id
       `;
       if (!worker)
-        throw new Error("Broker or salesperson not found in this yard.");
+        throw new Error("Staff member not found in this yard.");
       return { workerId: worker.id, phone: data.phone };
+    });
+  });
+
+const updateDealerWorkerSchema = z.object({
+  dealerId: uuid,
+  workerId: uuid,
+  fullName: z.string().trim().min(2).max(160),
+  workspaceRole: z.enum(["YARD_MANAGER", "SALESPERSON", "BROKER"]),
+  phone: kenyanPhone,
+  commissionRatePercent: z.number().min(0).max(100),
+  isActive: z.boolean(),
+});
+
+export const updateDealerWorker = createServerFn({ method: "POST" })
+  .middleware([requireRailwayAuth, requireRailwaySystemActiveMiddleware])
+  .inputValidator((input: z.input<typeof updateDealerWorkerSchema>) =>
+    updateDealerWorkerSchema.parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const actor = principal(context);
+    return withRailwayTransaction(actor, async (transaction) => {
+      await assertDealerWorker(transaction, data.dealerId, actor.userId, [
+        "OWNER",
+      ]);
+      const [target] = await transaction<
+        { auth_user_id: string | null; workspace_role: WorkspaceRole }[]
+      >`
+        select auth_user_id, workspace_role from workers
+        where id = ${data.workerId} and dealer_id = ${data.dealerId}
+          and deleted_at is null
+        for update
+      `;
+      if (!target) throw new Error("Active staff member not found in this yard.");
+      if (
+        target.workspace_role === "OWNER" ||
+        target.auth_user_id === actor.userId
+      ) {
+        throw new Error(
+          "Owners cannot edit their own staff record or another owner's record.",
+        );
+      }
+
+      if (data.isActive) {
+        const [dealerPlan] = await transaction<
+          { plan_tier: PlanTier; scheduled_plan_tier: PlanTier | null }[]
+        >`
+          select plan_tier, scheduled_plan_tier from dealers
+          where id = ${data.dealerId} for update
+        `;
+        if (!dealerPlan) throw new Error("Yard not found.");
+        const plan = billingPlan(
+          dealerPlan.scheduled_plan_tier ?? dealerPlan.plan_tier,
+        );
+        const limit =
+          data.workspaceRole === "YARD_MANAGER"
+            ? plan.maxManagers
+            : data.workspaceRole === "SALESPERSON"
+              ? plan.maxSalespeople
+              : plan.maxBrokers;
+        if (limit !== null) {
+          const [count] = await transaction<{ total: number }[]>`
+            select count(*)::integer as total from workers
+            where dealer_id = ${data.dealerId} and is_active
+              and deleted_at is null
+              and workspace_role = ${data.workspaceRole}
+              and id <> ${data.workerId}
+          `;
+          if ((count?.total ?? 0) >= limit)
+            rejectPlanLimit(
+              `The ${plan.name} plan allows ${limit} active ${data.workspaceRole === "YARD_MANAGER" ? "manager" : data.workspaceRole === "SALESPERSON" ? "salespeople" : "brokers"}.`,
+            );
+        }
+      }
+
+      const [worker] = await transaction<{ id: string }[]>`
+        update workers
+        set full_name = ${data.fullName},
+          workspace_role = ${data.workspaceRole}::workspace_role,
+          phone = ${data.phone},
+          phone_verified = case when phone <> ${data.phone} then false else phone_verified end,
+          commission_rate_percent = ${data.commissionRatePercent},
+          is_active = ${data.isActive}
+        where id = ${data.workerId} and dealer_id = ${data.dealerId}
+          and deleted_at is null
+        returning id
+      `;
+      if (!worker) throw new Error("Staff member update failed.");
+      return { workerId: worker.id };
+    });
+  });
+
+const setDealerWorkerPhoneVerifiedSchema = z.object({
+  dealerId: uuid,
+  workerId: uuid,
+});
+
+export const setDealerWorkerPhoneVerified = createServerFn({ method: "POST" })
+  .middleware([requireRailwayAuth, requireRailwaySystemActiveMiddleware])
+  .inputValidator(
+    (input: z.input<typeof setDealerWorkerPhoneVerifiedSchema>) =>
+      setDealerWorkerPhoneVerifiedSchema.parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const actor = principal(context);
+    return withRailwayTransaction(actor, async (transaction) => {
+      await assertDealerWorker(transaction, data.dealerId, actor.userId, [
+        "OWNER",
+      ]);
+      const [worker] = await transaction<{ phone: string }[]>`
+        select phone from workers
+        where id = ${data.workerId} and dealer_id = ${data.dealerId}
+          and workspace_role <> 'OWNER' and is_active and deleted_at is null
+        for update
+      `;
+      if (!worker) throw new Error("Active staff member not found in this yard.");
+      if (!isKenyanPhoneNumber(worker.phone))
+        throw new Error("Save a valid Kenyan mobile number before verifying it.");
+      await transaction`
+        update workers set phone_verified = true
+        where id = ${data.workerId} and dealer_id = ${data.dealerId}
+      `;
+      return { workerId: data.workerId, phoneVerified: true };
     });
   });
 
@@ -2361,6 +2498,7 @@ export const setDealerWorkerActive = createServerFn({ method: "POST" })
       >`
         select workspace_role, auth_user_id
         from workers where id = ${data.workerId} and dealer_id = ${data.dealerId}
+          and deleted_at is null
         for update
       `;
       if (!target) throw new Error("Worker not found in this dealer.");
@@ -2399,6 +2537,7 @@ export const setDealerWorkerActive = createServerFn({ method: "POST" })
           const [count] = await transaction<{ total: number }[]>`
             select count(*)::integer as total from workers
             where dealer_id = ${data.dealerId} and is_active
+              and deleted_at is null
               and workspace_role = ${target.workspace_role}
               and id <> ${data.workerId}
           `;
@@ -2412,6 +2551,7 @@ export const setDealerWorkerActive = createServerFn({ method: "POST" })
       const [worker] = await transaction<{ id: string }[]>`
         update workers set is_active = ${data.isActive}
         where id = ${data.workerId} and dealer_id = ${data.dealerId}
+          and deleted_at is null
         returning id
       `;
       if (!worker) throw new Error("Worker access status update failed.");
@@ -2419,17 +2559,88 @@ export const setDealerWorkerActive = createServerFn({ method: "POST" })
     });
   });
 
+const removeDealerWorkerSchema = z.object({
+  dealerId: uuid,
+  workerId: uuid,
+});
+
+export const removeDealerWorker = createServerFn({ method: "POST" })
+  .middleware([requireRailwayAuth, requireRailwaySystemActiveMiddleware])
+  .inputValidator((input: z.input<typeof removeDealerWorkerSchema>) =>
+    removeDealerWorkerSchema.parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const actor = principal(context);
+    return withRailwayTransaction(actor, async (transaction) => {
+      await assertDealerWorker(transaction, data.dealerId, actor.userId, [
+        "OWNER",
+      ]);
+      const [target] = await transaction<
+        { workspace_role: WorkspaceRole; auth_user_id: string | null }[]
+      >`
+        select workspace_role, auth_user_id from workers
+        where id = ${data.workerId} and dealer_id = ${data.dealerId}
+          and deleted_at is null
+        for update
+      `;
+      if (!target) throw new Error("Staff member not found in this yard.");
+      if (
+        target.workspace_role === "OWNER" ||
+        target.auth_user_id === actor.userId
+      ) {
+        throw new Error(
+          "Owners cannot remove their own staff record or another owner's record.",
+        );
+      }
+      const [worker] = await transaction<{ id: string }[]>`
+        update workers set is_active = false, deleted_at = now()
+        where id = ${data.workerId} and dealer_id = ${data.dealerId}
+          and deleted_at is null
+        returning id
+      `;
+      if (!worker) throw new Error("Staff member removal failed.");
+      return { workerId: worker.id, removed: true };
+    });
+  });
+
 const createDealerWorkerSchema = z.object({
   dealerId: uuid,
   fullName: z.string().trim().min(2).max(160),
-  email: z.string().trim().email().max(254),
-  workspaceRole: z.enum(["YARD_MANAGER", "SALESPERSON", "BROKER"]),
-  phone: z
+  email: z
     .string()
     .trim()
-    .max(24)
-    .regex(/^[+()\d\s-]*$/, "Enter a valid phone number."),
+    .email()
+    .max(254)
+    .transform((value) => value.toLowerCase())
+    .nullable()
+    .optional(),
+  username: z
+    .string()
+    .trim()
+    .min(3)
+    .max(32)
+    .regex(
+      /^[a-zA-Z0-9._-]+$/,
+      "Use letters, numbers, dots, underscores, or hyphens.",
+    )
+    .transform((value) => value.toLowerCase())
+    .nullable()
+    .optional(),
+  workspaceRole: z.enum(["YARD_MANAGER", "SALESPERSON", "BROKER"]),
+  phone: kenyanPhone,
+  commissionRatePercent: z.number().min(0).max(100).default(0),
   temporaryPassword: temporaryPassword.nullable().optional(),
+}).superRefine((data, context) => {
+  if (Boolean(data.email) === Boolean(data.username))
+    context.addIssue({
+      code: "custom",
+      message: "Provide either an email address or a username, not both.",
+    });
+  if (data.username && !data.temporaryPassword)
+    context.addIssue({
+      code: "custom",
+      message: "A temporary password is required for username accounts.",
+    });
 });
 
 export const createDealerWorker = createServerFn({ method: "POST" })
@@ -2443,6 +2654,11 @@ export const createDealerWorker = createServerFn({ method: "POST" })
       await assertDealerWorker(transaction, data.dealerId, actor.userId, [
         "OWNER",
       ]);
+      const email = data.username
+        ? `${data.username}@${STAFF_LOGIN_EMAIL_DOMAIN}`
+        : data.email;
+      if (!email)
+        throw new Error("Provide an email address or username for staff login.");
 
       const [dealerPlan] = await transaction<
         {
@@ -2467,6 +2683,7 @@ export const createDealerWorker = createServerFn({ method: "POST" })
         const [count] = await transaction<{ total: number }[]>`
           select count(*)::integer as total from workers
           where dealer_id = ${data.dealerId} and is_active
+            and deleted_at is null
             and workspace_role = ${data.workspaceRole}
         `;
         if ((count?.total ?? 0) >= roleLimit)
@@ -2476,10 +2693,13 @@ export const createDealerWorker = createServerFn({ method: "POST" })
       }
 
       const [worker] = await transaction<{ id: string }[]>`
-        insert into workers (dealer_id, full_name, email, workspace_role, phone)
+        insert into workers (
+          dealer_id, full_name, email, username, workspace_role, phone,
+          commission_rate_percent
+        )
         values (
-          ${data.dealerId}, ${data.fullName}, ${data.email},
-          ${data.workspaceRole}, ${data.phone}
+          ${data.dealerId}, ${data.fullName}, ${email}, ${data.username ?? null},
+          ${data.workspaceRole}, ${data.phone}, ${data.commissionRatePercent}
         )
         on conflict (dealer_id, email) do nothing
         returning id
@@ -2492,10 +2712,14 @@ export const createDealerWorker = createServerFn({ method: "POST" })
       let loginCreated = false;
       if (data.temporaryPassword) {
         const userId = await provisionTemporaryLogin({
-          email: data.email,
+          email,
           fullName: data.fullName,
           password: data.temporaryPassword,
         });
+        if (data.username && !userId)
+          throw new Error(
+            "This username is already linked to an account. Choose another username.",
+          );
         if (userId) {
           await transaction`
             update workers set auth_user_id = ${userId}
@@ -2504,8 +2728,66 @@ export const createDealerWorker = createServerFn({ method: "POST" })
           loginCreated = true;
         }
       }
-      return { workerId: worker.id, loginCreated };
+      return { workerId: worker.id, loginCreated, username: data.username ?? null };
     });
+  });
+
+const sendDealerWorkerEmailVerificationSchema = z.object({
+  dealerId: uuid,
+  workerId: uuid,
+});
+
+export const sendDealerWorkerEmailVerification = createServerFn({
+  method: "POST",
+})
+  .middleware([requireRailwayAuth, requireRailwaySystemActiveMiddleware])
+  .inputValidator(
+    (input: z.input<typeof sendDealerWorkerEmailVerificationSchema>) =>
+      sendDealerWorkerEmailVerificationSchema.parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const actor = principal(context);
+    const target = await withRailwayTransaction(
+      actor,
+      async (transaction) => {
+        await assertDealerWorker(transaction, data.dealerId, actor.userId, [
+          "OWNER",
+        ]);
+        const [worker] = await transaction<
+          { email: string; full_name: string }[]
+        >`
+          select email, full_name from workers
+          where id = ${data.workerId} and dealer_id = ${data.dealerId}
+            and username is null and is_active and deleted_at is null
+        `;
+        if (!worker)
+          throw new Error("Active email staff member not found in this yard.");
+        const { token, tokenHash } = createStaffEmailVerificationToken();
+        await transaction`
+          insert into worker_email_verifications (
+            yard_id, worker_id, email, token_hash, expires_at
+          ) values (
+            ${data.dealerId}, ${data.workerId}, ${worker.email},
+            ${tokenHash}, now() + interval '24 hours'
+          )
+        `;
+        return { ...worker, token };
+      },
+    );
+    const baseURL = process.env["BETTER_AUTH_URL"];
+    if (!baseURL)
+      throw new Error("Set BETTER_AUTH_URL to send staff verification links.");
+    const verificationUrl = new URL(
+      "/api/auth/staff-email-verification",
+      baseURL,
+    );
+    verificationUrl.searchParams.set("token", target.token);
+    await sendStaffEmailVerificationEmail({
+      to: target.email,
+      fullName: target.full_name,
+      verificationUrl: verificationUrl.toString(),
+    });
+    return { sent: true };
   });
 
 const setSystemActiveSchema = z.object({ active: z.boolean() });
@@ -2684,7 +2966,7 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
           port_clearance_fees: string;
           flatbed_transport: string;
           broker_wholesale_price: string;
-          broker_commission_rate_percent: string;
+          broker_commission_rate_percent: string | null;
           source_country: string | null;
           source_seller: string | null;
           title_status: string | null;
@@ -2721,7 +3003,7 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
         coalesce(ic.port_clearance_fees, 0)::text as port_clearance_fees,
         coalesce(ic.flatbed_transport, 0)::text as flatbed_transport,
         coalesce(tp.wholesale_price, 0)::text as broker_wholesale_price,
-        coalesce(tp.broker_commission_rate_percent, 0)::text as broker_commission_rate_percent,
+        tp.broker_commission_rate_percent::text as broker_commission_rate_percent,
         c.bay_location, c.source_country, c.source_seller, c.title_status,
         c.logbook_number, c.logbook_file_url, c.logbook_uploaded_at::text,
         c.import_entry_number, c.condition_grade, c.accident_history,
@@ -2787,17 +3069,21 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
           id: string;
           full_name: string;
           email: string;
+          username: string | null;
           phone: string;
           workspace_role: WorkspaceRole;
           is_active: boolean;
           auth_user_id: string | null;
           commission_rate_percent: string;
+          email_verified: boolean;
+          phone_verified: boolean;
         }[]
       >`
-      select id, full_name, email, phone, workspace_role, is_active, auth_user_id,
-        commission_rate_percent::text
+      select id, full_name, email, username, phone, workspace_role, is_active,
+        auth_user_id, commission_rate_percent::text, email_verified, phone_verified
       from workers
       where dealer_id = ${dealerId}
+        and deleted_at is null
         and (
           ${data.workspaceRole === "OWNER"}
           or (workspace_role = 'BROKER' and is_active)

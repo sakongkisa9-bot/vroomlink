@@ -28,6 +28,7 @@ function createAuth(authBaseURL?: string) {
     ssl: isLocalDatabase(databaseUrl) ? false : { rejectUnauthorized: false },
     max: 5,
   });
+  const pool = databasePool;
 
   return betterAuth({
     appName: "VroomLink",
@@ -57,6 +58,25 @@ function createAuth(authBaseURL?: string) {
       },
     },
     databaseHooks: {
+      session: {
+        create: {
+          after: async (session) => {
+            await pool.query(
+              `update workers w
+               set email_verified = true
+               from "user" u
+               where u.id = $1::uuid
+                 and u."emailVerified"
+                 and w.username is null
+                 and (
+                   w.auth_user_id = u.id
+                   or lower(w.email) = lower(u.email)
+                 )`,
+              [session.userId],
+            );
+          },
+        },
+      },
       account: {
         create: {
           // Google proves mailbox ownership, so an owner-set temporary password must stop working.
@@ -72,6 +92,17 @@ function createAuth(authBaseURL?: string) {
               `update "user" set "mustChangePassword" = false where id = $1::uuid`,
               [account.userId],
             );
+            if (account.providerId === "google") {
+              await pool.query(
+                `update workers
+                 set email_verified = true
+                 where username is null
+                   and lower(email) = lower((
+                     select email from "user" where id = $1::uuid
+                   ))`,
+                [account.userId],
+              );
+            }
           },
         },
       },

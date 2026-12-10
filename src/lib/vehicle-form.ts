@@ -5,6 +5,9 @@ const whole = (form: FormData, key: string) =>
   Number(String(form.get(key) ?? "").replace(/,/g, "")) || 0;
 
 export function readVehicleForm(form: FormData) {
+  const brokerCommissionRate = String(
+    form.get("brokerCommissionRatePercent") ?? "",
+  ).trim();
   return {
     brand: String(form.get("brand") ?? ""),
     model: String(form.get("model") ?? ""),
@@ -26,7 +29,7 @@ export function readVehicleForm(form: FormData) {
     bookingDepositKsh: whole(form, "bookingDepositKsh"),
     brokerWholesalePrice: whole(form, "brokerWholesalePrice"),
     brokerCommissionRatePercent:
-      Number(form.get("brokerCommissionRatePercent")) || 0,
+      brokerCommissionRate === "" ? null : Number(brokerCommissionRate),
     cifPurchasePrice: whole(form, "cifPurchasePrice"),
     kraImportDuty: whole(form, "kraImportDuty"),
     portClearanceFees: whole(form, "portClearanceFees"),

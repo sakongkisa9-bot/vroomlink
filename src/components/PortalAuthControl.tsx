@@ -14,6 +14,7 @@ import {
   linkAuthenticatedWorker,
   setAccountPassword,
 } from "@/lib/railway-admin.functions";
+import { resolveStaffLoginEmail } from "@/lib/staff-login";
 
 export function PortalAuthControl({ whiteLabel = false }: { whiteLabel?: boolean }) {
   const { data: session } = authClient.useSession();
@@ -61,7 +62,10 @@ export function PortalAuthControl({ whiteLabel = false }: { whiteLabel?: boolean
     event.preventDefault();
     setBusy(true);
     try {
-      const { error } = await authClient.signIn.email({ email, password });
+      const { error } = await authClient.signIn.email({
+        email: resolveStaffLoginEmail(email),
+        password,
+      });
       if (error) throw new Error(error.message ?? "Email sign-in failed.");
       setPassword("");
       setOpen(false);
@@ -171,7 +175,7 @@ export function PortalAuthControl({ whiteLabel = false }: { whiteLabel?: boolean
             <DialogDescription>
               {session
                 ? "Protected portal actions use your verified identity and assigned role."
-                : "Sign in with Google, or with email and password once you have added one. Yard access is granted only when your account is assigned to an active worker record."}
+                : "Sign in with Google, or use your email or username and password. Yard access is granted only when your account is assigned to an active worker record."}
             </DialogDescription>
           </DialogHeader>
           {session ? (
@@ -235,15 +239,15 @@ export function PortalAuthControl({ whiteLabel = false }: { whiteLabel?: boolean
               </button>
               <div className="flex items-center gap-3 text-xs text-muted-foreground">
                 <span className="h-px flex-1 bg-border" />
-                or use email
+                or use email or username
                 <span className="h-px flex-1 bg-border" />
               </div>
               <form onSubmit={signInWithPassword} className="space-y-3">
                 <label className="block space-y-1 text-sm font-medium">
-                  Email
+                  Email or Username
                   <input
-                    type="email"
-                    autoComplete="email"
+                    type="text"
+                    autoComplete="username"
                     required
                     value={email}
                     onChange={(event) => setEmail(event.target.value)}
@@ -266,7 +270,7 @@ export function PortalAuthControl({ whiteLabel = false }: { whiteLabel?: boolean
                   disabled={busy}
                   className="h-10 w-full rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-50"
                 >
-                  {busy ? "Signing in…" : "Sign in with email"}
+                  {busy ? "Signing in…" : "Sign in"}
                 </button>
               </form>
             </div>

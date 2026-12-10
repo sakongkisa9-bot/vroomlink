@@ -32,6 +32,7 @@ import {
   submitPartnershipRequest,
   submitYardRegistration,
 } from "@/lib/railway-admin.functions";
+import { resolveStaffLoginEmail } from "@/lib/staff-login";
 
 type ApplicationTab = "yard" | "partner";
 type YardAccess = Awaited<
@@ -218,7 +219,10 @@ function VroomLinkLanding() {
     event.preventDefault();
     setAuthBusy(true);
     try {
-      const result = await authClient.signIn.email({ email, password });
+      const result = await authClient.signIn.email({
+        email: resolveStaffLoginEmail(email),
+        password,
+      });
       if (result.error)
         throw new Error(result.error.message ?? "Email sign-in failed.");
       setPassword("");
@@ -1072,15 +1076,15 @@ function VroomLinkLanding() {
               </button>
               <div className="flex items-center gap-3 text-xs text-slate-400">
                 <span className="h-px flex-1 bg-slate-200" />
-                or use email
+                or use email or username
                 <span className="h-px flex-1 bg-slate-200" />
               </div>
               <form onSubmit={signInWithEmail} className="space-y-3">
                 <label className={labelClass}>
-                  Email
+                  Email or Username
                   <input
-                    type="email"
-                    autoComplete="email"
+                    type="text"
+                    autoComplete="username"
                     required
                     value={email}
                     onChange={(event) => setEmail(event.target.value)}
@@ -1103,7 +1107,7 @@ function VroomLinkLanding() {
                   disabled={authBusy}
                   className="h-11 w-full rounded-xl bg-[#14b8a6] font-bold text-white disabled:opacity-50"
                 >
-                  {authBusy ? "Signing in..." : "Sign in with email"}
+                  {authBusy ? "Signing in..." : "Sign in"}
                 </button>
               </form>
             </div>
