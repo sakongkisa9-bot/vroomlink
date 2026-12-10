@@ -626,22 +626,28 @@ export function DealerWorkspace({
 }
 
 async function createWatermarkedLogbook(blob: Blob, yardName: string) {
-  const watermark = `COPY FOR NTSA VERIFICATION ONLY — ${yardName} — NOT VALID FOR TRANSFER`;
+  const watermarkLines = [
+    "COPY FOR NTSA VERIFICATION ONLY",
+    `${yardName} • NOT VALID FOR TRANSFER`,
+  ];
   const stampCanvas = document.createElement("canvas");
-  stampCanvas.width = 2200;
-  stampCanvas.height = 320;
+  stampCanvas.width = 3000;
+  stampCanvas.height = 1000;
   const stampContext = stampCanvas.getContext("2d");
   if (!stampContext) throw new Error("Could not create the watermark.");
   stampContext.translate(stampCanvas.width / 2, stampCanvas.height / 2);
   stampContext.rotate(-Math.PI / 10);
-  stampContext.font = "bold 76px Arial, sans-serif";
+  stampContext.font = "bold 68px Arial, sans-serif";
   stampContext.textAlign = "center";
   stampContext.textBaseline = "middle";
   stampContext.lineWidth = 12;
   stampContext.strokeStyle = "rgba(255,255,255,0.9)";
-  stampContext.strokeText(watermark, 0, 0, stampCanvas.width - 80);
   stampContext.fillStyle = "rgba(150,20,20,0.78)";
-  stampContext.fillText(watermark, 0, 0, stampCanvas.width - 80);
+  watermarkLines.forEach((line, index) => {
+    const y = (index - 0.5) * 90;
+    stampContext.strokeText(line, 0, y, stampCanvas.width - 400);
+    stampContext.fillText(line, 0, y, stampCanvas.width - 400);
+  });
   const stamp = await new Promise<Blob>((resolve, reject) => {
     stampCanvas.toBlob((result) => {
       if (result) resolve(result);
@@ -655,7 +661,10 @@ async function createWatermarkedLogbook(blob: Blob, yardName: string) {
     const image = await pdf.embedPng(await stamp.arrayBuffer());
     for (const page of pdf.getPages()) {
       const { width, height } = page.getSize();
-      const stampWidth = width * 1.2;
+      const stampWidth = Math.min(
+        width * 0.9,
+        (height * 0.9 * stampCanvas.width) / stampCanvas.height,
+      );
       const stampHeight = stampWidth * (stampCanvas.height / stampCanvas.width);
       page.drawImage(image, {
         x: (width - stampWidth) / 2,
@@ -674,17 +683,20 @@ async function createWatermarkedLogbook(blob: Blob, yardName: string) {
   const context = canvas.getContext("2d");
   if (!context) throw new Error("Could not create the watermarked image.");
   context.drawImage(source, 0, 0);
-  const fontSize = Math.max(20, Math.min(source.width / 25, 72));
-  context.translate(source.width / 2, source.height / 2);
-  context.rotate(-Math.PI / 10);
-  context.font = `bold ${fontSize}px Arial, sans-serif`;
-  context.textAlign = "center";
-  context.textBaseline = "middle";
-  context.lineWidth = Math.max(3, fontSize / 7);
-  context.strokeStyle = "rgba(255,255,255,0.9)";
-  context.strokeText(watermark, 0, 0, source.width * 1.2);
-  context.fillStyle = "rgba(150,20,20,0.78)";
-  context.fillText(watermark, 0, 0, source.width * 1.2);
+  const stampImage = await createImageBitmap(stamp);
+  const stampWidth = Math.min(
+    source.width * 0.9,
+    (source.height * 0.9 * stampCanvas.width) / stampCanvas.height,
+  );
+  const stampHeight = stampWidth * (stampCanvas.height / stampCanvas.width);
+  context.drawImage(
+    stampImage,
+    (source.width - stampWidth) / 2,
+    (source.height - stampHeight) / 2,
+    stampWidth,
+    stampHeight,
+  );
+  stampImage.close();
   source.close();
   return new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((result) => {
@@ -722,9 +734,18 @@ function InventoryManagement({
   >(null);
   const [otpCode, setOtpCode] = useState("");
   const [otpBusy, setOtpBusy] = useState(false);
+  const [otpSecondsRemaining, setOtpSecondsRemaining] = useState(600);
   const [otpActionType, setOtpActionType] = useState<
     "original_download" | "verification_copy"
   >("original_download");
+
+  useEffect(() => {
+    if (!otpVehicle) return;
+    const interval = window.setInterval(() => {
+      setOtpSecondsRemaining((remaining) => Math.max(remaining - 1, 0));
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [otpVehicle]);
 
   const needle = query.trim().toLowerCase();
   const searched = dashboard.cars.filter(
@@ -828,6 +849,7 @@ function InventoryManagement({
         throw new Error(payload?.error ?? "Could not request an OTP.");
       setOtpCode("");
       setOtpActionType(actionType);
+      setOtpSecondsRemaining(600);
       setOtpVehicle(vehicle);
       toast.success(payload?.message ?? "The owner OTP was emailed.");
     } catch (error) {
@@ -1160,10 +1182,22 @@ function InventoryManagement({
               The yard owner received a one-time code for{" "}
               {otpVehicle
                 ? `${otpVehicle.year} ${otpVehicle.brand} ${otpVehicle.model}`
-                : "this vehicle"}
-              . It expires in 10 minutes.
+                : "this vehicle"}.
             </DialogDescription>
           </DialogHeader>
+          {otpSecondsRemaining > 0 ? (
+            <p className="text-sm text-muted-foreground" aria-live="polite">
+              OTP expires in{" "}
+              {`${String(Math.floor(otpSecondsRemaining / 60)).padStart(2, "0")}:${String(otpSecondsRemaining % 60).padStart(2, "0")}`}
+            </p>
+          ) : (
+            <p
+              className="text-sm font-medium text-amber-700 dark:text-amber-400"
+              role="alert"
+            >
+              OTP expired — request a new code
+            </p>
+          )}
           <form
             onSubmit={(event) => void verifyLogbookOtp(event)}
             className="space-y-4"
@@ -1187,7 +1221,9 @@ function InventoryManagement({
             />
             <button
               type="submit"
-              disabled={otpBusy || otpCode.length !== 6}
+              disabled={
+                otpBusy || otpCode.length !== 6 || otpSecondsRemaining === 0
+              }
               className="h-10 w-full rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-50"
             >
               {otpBusy
@@ -1196,6 +1232,18 @@ function InventoryManagement({
                   ? "Verify and download watermarked copy"
                   : "Verify and download original"}
             </button>
+            {otpSecondsRemaining === 0 && otpVehicle && (
+              <button
+                type="button"
+                disabled={otpBusy}
+                onClick={() =>
+                  void requestLogbookOtp(otpVehicle, otpActionType)
+                }
+                className="h-10 w-full rounded-lg border px-4 text-sm font-semibold hover:bg-muted disabled:opacity-50"
+              >
+                {otpBusy ? "Sending…" : "Resend OTP"}
+              </button>
+            )}
           </form>
         </DialogContent>
       </Dialog>
