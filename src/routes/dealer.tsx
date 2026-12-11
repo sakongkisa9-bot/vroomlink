@@ -585,6 +585,7 @@ export function DealerWorkspace({
   return (
     <PortalShell
       yardSlug={liveDashboard?.yardSlug}
+      yardId={liveDashboard?.dealerId}
       title={
         expectedRole === "OWNER" ? "Owner Workspace" : "Yard Manager Workspace"
       }

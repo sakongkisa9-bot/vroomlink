@@ -57,18 +57,15 @@ export async function startBillingCheckoutForUser(
         email: string;
         plan_tier: PlanTier;
         subscription_status: string;
-        period_end: string | null;
         current_period_end: string | null;
         setup_fee_paid: boolean;
         setup_deposit_paid_kes: number;
-        plan_locked_until: string | null;
       }[]
     >`
       select d.id as dealer_id, d.showroom_name, d.slug, w.email, d.plan_tier,
         d.subscription_status,
-        coalesce(d.current_period_end, d.subscription_expires_at)::text as period_end,
         d.current_period_end::text,
-        d.setup_fee_paid, d.setup_deposit_paid_kes, d.plan_locked_until::text
+        d.setup_fee_paid, d.setup_deposit_paid_kes
       from workers w join dealers d on d.id = w.dealer_id
       where w.auth_user_id = ${user.userId} and w.is_active
         and w.workspace_role = 'OWNER' and d.is_active
@@ -77,26 +74,14 @@ export async function startBillingCheckoutForUser(
     `;
     if (!owner) throw new Error("Owner access is required to manage billing.");
     const now = new Date();
-    const isLocked =
-      owner.subscription_status === "past_due" ||
-      owner.subscription_status === "suspended" ||
-      !owner.period_end ||
-      new Date(owner.period_end) <= now;
-    const tierChange =
-      tierOrder.indexOf(input.planTier) - tierOrder.indexOf(owner.plan_tier);
     if (
-      tierChange === 0 &&
+      input.planTier === owner.plan_tier &&
       owner.subscription_status === "active" &&
       owner.current_period_end &&
       new Date(owner.current_period_end) > now
     ) {
       throw new Error(
         `Your current subscription is active until ${new Date(owner.current_period_end).toLocaleDateString()}. Renewal opens when your current period ends.`,
-      );
-    }
-    if (tierChange < 0 && !isLocked) {
-      throw new Error(
-        "Downgrades take effect at the end of the billing period. Use Schedule downgrade instead.",
       );
     }
     const billingEmail = input.billingEmail?.trim() || owner.email;
@@ -365,19 +350,12 @@ export async function completeBillingAttempt(input: {
         amount_kes: string;
         setup_fee_component_kes: string;
         status: string;
-        plan_tier_current: PlanTier;
-        subscription_status: string;
-        current_period_end: Date | null;
-        scheduled_plan_tier: PlanTier | null;
-        setup_fee_paid: boolean;
         email: string;
         showroom_name: string;
       }[]
     >`
       select a.id, a.yard_id, a.plan_tier, a.amount_kes::text,
-        a.setup_fee_component_kes::text, a.status, d.plan_tier as plan_tier_current,
-        d.subscription_status, d.current_period_end, d.scheduled_plan_tier,
-        d.setup_fee_paid,
+        a.setup_fee_component_kes::text, a.status,
         w.email, d.showroom_name
       from billing_payment_attempts a
       join dealers d on d.id = a.yard_id
@@ -409,24 +387,11 @@ export async function completeBillingAttempt(input: {
     `;
     if (!claimed) return null;
 
-    const now = new Date();
-    const priorEnd = attempt.current_period_end
-      ? new Date(attempt.current_period_end)
-      : now;
+    const periodStart = new Date();
     const requestedTier = attempt.plan_tier;
     const nextTier = requestedTier;
-    const scheduleDowngrade =
-      attempt.subscription_status === "active" &&
-      attempt.current_period_end !== null &&
-      attempt.current_period_end > now &&
-      tierOrder.indexOf(attempt.plan_tier_current) >
-        tierOrder.indexOf(requestedTier);
-    const isUpgrade =
-      tierOrder.indexOf(nextTier) >
-      tierOrder.indexOf(attempt.plan_tier_current);
-    const periodStart = isUpgrade || priorEnd <= now ? now : priorEnd;
     const periodEnd = new Date(
-      periodStart.getTime() + 30 * 24 * 60 * 60 * 1000,
+      Date.now() + 30 * 24 * 60 * 60 * 1000,
     );
     const [invoiceNumberRow] = await transaction<{ invoice_number: string }[]>`
       select 'INV-' || to_char(now(), 'YYYY') || '-' ||
@@ -447,14 +412,12 @@ export async function completeBillingAttempt(input: {
     if (!invoice) throw new Error("Could not save the billing invoice.");
     await transaction`
       update dealers set
-        plan_tier = ${scheduleDowngrade ? attempt.plan_tier_current : nextTier},
-        scheduled_plan_tier = ${scheduleDowngrade ? nextTier : null},
+        plan_tier = ${nextTier},
+        scheduled_plan_tier = null,
         subscription_status = 'active',
         current_period_end = ${periodEnd.toISOString()},
         subscription_expires_at = ${periodEnd.toISOString()},
-        plan_locked_until = case when ${isUpgrade}
-          then ${new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000).toISOString()}
-          else plan_locked_until end,
+        plan_locked_until = ${periodEnd.toISOString()},
         setup_fee_paid = true,
         billing_provider = ${input.provider},
         updated_at = now()

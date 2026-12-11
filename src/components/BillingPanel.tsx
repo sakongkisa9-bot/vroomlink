@@ -10,7 +10,6 @@ import {
 import {
   cancelScheduledBillingDowngrade,
   getBillingDashboard,
-  scheduleBillingDowngrade,
   startBillingCheckout,
 } from "@/lib/billing.functions";
 import { BillingPlans } from "./BillingPlans";
@@ -54,7 +53,6 @@ export function BillingPanel({
 }) {
   const loadBilling = useServerFn(getBillingDashboard);
   const beginCheckout = useServerFn(startBillingCheckout);
-  const scheduleDowngrade = useServerFn(scheduleBillingDowngrade);
   const cancelDowngrade = useServerFn(cancelScheduledBillingDowngrade);
   const [dashboard, setDashboard] = useState<BillingDashboard | null>(null);
   const [loading, setLoading] = useState(true);
@@ -154,35 +152,8 @@ export function BillingPanel({
     new Date(dashboard.current_period_end).getTime() < Date.now() &&
     graceDaysLeft > 0,
   );
-  const tierIndex = dashboard
-    ? BILLING_PLANS.findIndex((plan) => plan.tier === dashboard.plan_tier)
-    : -1;
-
   async function chooseTier(tier: PlanTier) {
     if (!dashboard) return;
-    const nextIndex = BILLING_PLANS.findIndex((plan) => plan.tier === tier);
-    if (nextIndex < tierIndex) {
-      if (
-        !window.confirm(
-          `Schedule a switch to ${BILLING_PLANS[nextIndex]?.name} at the end of this billing period?`,
-        )
-      )
-        return;
-      try {
-        await scheduleDowngrade({ data: { planTier: tier } });
-        toast.success(
-          "Downgrade scheduled for the end of this billing period.",
-        );
-        await refresh();
-      } catch (error) {
-        toast.error(
-          error instanceof Error
-            ? error.message
-            : "Could not schedule the downgrade.",
-        );
-      }
-      return;
-    }
     setMethod("mpesa");
     setSelectedTier(tier);
   }

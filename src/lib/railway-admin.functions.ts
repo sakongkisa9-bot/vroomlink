@@ -1938,6 +1938,7 @@ export const getSalespersonDashboard = createServerFn({ method: "GET" })
       `;
 
       return {
+        dealerId,
         workerId: worker.id,
         fullName: self.full_name,
         commissionRatePercent: Number(self.commission_rate_percent),

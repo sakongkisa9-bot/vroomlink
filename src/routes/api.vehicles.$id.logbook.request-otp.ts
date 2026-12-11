@@ -8,6 +8,7 @@ import {
 } from "@/lib/logbook-api.server";
 import { sendLogbookOtpEmail } from "@/lib/logbook-email.server";
 import { hashLogbookOtp } from "@/lib/logbook-otp.server";
+import { sendPushToYardUsers } from "@/lib/push.server";
 import { withRailwayTransaction } from "@/lib/railway.server";
 
 function json(body: unknown, status: number) {
@@ -104,6 +105,7 @@ async function requestLogbookOtp({
         if (!otpRow) throw new Error("Could not create an OTP.");
         return {
           otpId: otpRow.id,
+          yardId: vehicle.yard_id,
           yardName: vehicle.yard_name,
           vehicleName: vehicle.vehicle_name,
           ownerEmail: vehicle.owner_email,
@@ -122,6 +124,15 @@ async function requestLogbookOtp({
         requestedByName: requestDetails.requestedByName,
         requestedByEmail: requestDetails.requestedByEmail,
       });
+      await sendPushToYardUsers(
+        requestDetails.yardId,
+        ["OWNER"],
+        {
+          title: "Logbook OTP requested",
+          body: `${requestDetails.requestedByName} requested a logbook OTP for ${requestDetails.vehicleName}.`,
+          url: "/dealer",
+        },
+      );
     } catch (error) {
       await withRailwayTransaction(
         { userId: actor.userId, workerEmail: actor.email },

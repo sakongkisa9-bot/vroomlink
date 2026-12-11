@@ -383,6 +383,7 @@ export function BrokerDashboard({ initialYardId }: { initialYardId?: string }) {
   return (
     <PortalShell
       yardSlug={dashboard?.yardSlug}
+      yardId={dashboard?.dealerId}
       title="Broker Workspace"
       description="Your private yard inventory, customer leads, and completed-sale commissions."
     >

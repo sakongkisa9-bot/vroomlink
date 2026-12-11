@@ -328,8 +328,8 @@ export async function recordRailwayBrokerReferralActivity(input: {
   vehicleId?: string;
   activityType: "visit" | "viewing" | "deposit" | "whatsapp";
 }): Promise<{ recorded: boolean }> {
-  return withRailwayTransaction({}, async (transaction) => {
-    const [activity] = await transaction<{ id: string }[]>`
+  const result = await withRailwayTransaction({}, async (transaction) => {
+    const [activity] = await transaction<{ id: string; yard_id: string }[]>`
       insert into broker_referral_activity (
         yard_id, broker_worker_id, car_id, activity_type
       )
@@ -349,10 +349,34 @@ export async function recordRailwayBrokerReferralActivity(input: {
         and (coalesce(d.current_period_end, d.subscription_expires_at) > now()
           or (d.subscription_status = 'active' and d.current_period_end is null))
         and (${input.vehicleId ?? null}::uuid is null or c.id is not null)
-      returning id
+      returning id, yard_id
     `;
-    return { recorded: Boolean(activity) };
+    return {
+      recorded: Boolean(activity),
+      yardId: activity?.yard_id ?? null,
+    };
   });
+  if (
+    result.recorded &&
+    result.yardId &&
+    (input.activityType === "viewing" || input.activityType === "whatsapp")
+  ) {
+    const { sendPushToYardUsers } = await import("./push.server");
+    await sendPushToYardUsers(
+      result.yardId,
+      ["OWNER", "YARD_MANAGER", "BROKER", "SALESPERSON"],
+      {
+        title:
+          input.activityType === "whatsapp"
+            ? "New broker referral inquiry"
+            : "New broker referral viewing",
+        body: "A new client opened a broker referral inquiry.",
+        url: "/",
+      },
+      [input.brokerId],
+    );
+  }
+  return { recorded: result.recorded };
 }
 
 export async function createRailwayCustomerDepositReservation(input: {
@@ -363,9 +387,11 @@ export async function createRailwayCustomerDepositReservation(input: {
   transactionCode: string;
   referralWorkerId: string | null;
 }): Promise<{ reservationId: string }> {
-  return withRailwayTransaction({}, async (transaction) => {
+  const result = await withRailwayTransaction({}, async (transaction) => {
     await transaction`select set_config('app.customer_deposit_return', 'true', true)`;
-    const [reservation] = await transaction<{ id: string }[]>`
+    const [reservation] = await transaction<
+      { id: string; yard_id: string }[]
+    >`
       insert into customer_deposit_reservations (
         yard_id, car_id, client_name, client_phone, amount_sent_kes,
         transaction_code, referral_worker_id
@@ -394,7 +420,7 @@ export async function createRailwayCustomerDepositReservation(input: {
         )
         and not public.car_has_open_vehicle_deal(c.id)
       on conflict do nothing
-      returning id
+      returning id, yard_id
     `;
     if (!reservation)
       throw new Error(
@@ -416,8 +442,19 @@ export async function createRailwayCustomerDepositReservation(input: {
         where c.id = ${input.vehicleId}
       `;
     }
-    return { reservationId: reservation.id };
+    return { reservationId: reservation.id, yardId: reservation.yard_id };
   });
+  const { sendPushToYardUsers } = await import("./push.server");
+  await sendPushToYardUsers(
+    result.yardId,
+    ["OWNER", "YARD_MANAGER"],
+    {
+      title: "M-Pesa deposit submitted",
+      body: `${input.customerName} submitted a customer deposit confirmation.`,
+      url: "/",
+    },
+  );
+  return { reservationId: result.reservationId };
 }
 
 export async function getRailwayPublicVehicle(
@@ -446,10 +483,15 @@ export async function createRailwayBookingDeposit(input: {
   preferredDate: string | null;
   note: string | null;
 }): Promise<{ reference: string; amount: number }> {
-  return withRailwayTransaction({}, async (transaction) => {
+  const result = await withRailwayTransaction({}, async (transaction) => {
     await transaction`select set_config('app.booking_deposit_return', 'true', true)`;
     const rows = await transaction<
-      { id: string; amount_ksh: string | number; dealer_id: string }[]
+      {
+        id: string;
+        amount_ksh: string | number;
+        dealer_id: string;
+        referral_broker_id: string | null;
+      }[]
     >`
       insert into booking_deposits (
         vehicle_id, dealer_id, customer_name, customer_phone, referral_broker_id,
@@ -469,7 +511,7 @@ export async function createRailwayBookingDeposit(input: {
         and d.subscription_status in ('trial', 'active')
         and (coalesce(d.current_period_end, d.subscription_expires_at) > now()
           or (d.subscription_status = 'active' and d.current_period_end is null))
-      returning id, amount_ksh, dealer_id
+      returning id, amount_ksh, dealer_id, referral_broker_id
     `;
     const deposit = rows[0];
     if (!deposit) throw new Error("Vehicle not found or no longer available.");
@@ -500,8 +542,24 @@ export async function createRailwayBookingDeposit(input: {
     return {
       reference: deposit.id.slice(0, 8).toUpperCase(),
       amount: safeKsh(deposit.amount_ksh, "booking deposit"),
+      yardId: deposit.dealer_id,
+      assignedWorkerIds: deposit.referral_broker_id
+        ? [deposit.referral_broker_id]
+        : [],
     };
   });
+  const { sendPushToYardUsers } = await import("./push.server");
+  await sendPushToYardUsers(
+    result.yardId,
+    ["OWNER", "YARD_MANAGER", "BROKER", "SALESPERSON"],
+    {
+      title: "New booking inquiry",
+      body: `${input.customerName} submitted a new vehicle viewing request.`,
+      url: "/",
+    },
+    result.assignedWorkerIds,
+  );
+  return { reference: result.reference, amount: result.amount };
 }
 
 export async function requireRailwaySystemActive(): Promise<void> {
