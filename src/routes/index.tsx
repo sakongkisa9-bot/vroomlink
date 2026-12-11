@@ -1,13 +1,6 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import {
-  ArrowDown,
-  ArrowRight,
-  Check,
-  QrCode,
-  ShieldCheck,
-  Truck,
-} from "lucide-react";
+import { ArrowRight, Check, QrCode, ShieldCheck, Truck } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -27,6 +20,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { authClient } from "@/integrations/auth-client";
 import { BillingPlans } from "@/components/BillingPlans";
 import { InstallAppButton } from "@/components/InstallAppButton";
+import { VroomLinkFooter } from "@/components/VroomLinkFooter";
 import {
   changeTemporaryPassword,
   resolveAuthenticatedPortalAccess,
@@ -964,20 +958,7 @@ function VroomLinkLanding() {
         </section>
       </main>
 
-      <footer className="border-t border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-7xl flex-col gap-3 px-5 py-7 text-sm text-slate-500 sm:flex-row sm:items-center sm:justify-between sm:px-8">
-          <p className="font-display text-lg font-bold text-slate-900">
-            Vroom<span className="text-[#14b8a6]">Link</span>
-          </p>
-          <p>One connected platform for Kenya&apos;s car yards.</p>
-          <a
-            href="#top"
-            className="inline-flex items-center gap-1 font-semibold text-teal-800 hover:underline"
-          >
-            Back to top <ArrowDown className="h-4 w-4 rotate-180" />
-          </a>
-        </div>
-      </footer>
+      <VroomLinkFooter />
 
       <Dialog open={signInOpen} onOpenChange={setSignInOpen}>
         <DialogContent className="sm:max-w-md">
