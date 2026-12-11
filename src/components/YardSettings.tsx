@@ -20,6 +20,10 @@ import {
   updateYardStage,
 } from "@/lib/railway-admin.functions";
 import type { getDealerDashboard } from "@/lib/railway-admin.functions";
+import type {
+  CustomerRecommendation,
+  StorefrontFaq,
+} from "@/lib/catalog.types";
 
 export type YardStage = {
   id: string;
@@ -47,6 +51,38 @@ type DocumentAuditLog = Awaited<
 
 function errorMessage(error: unknown, fallback: string) {
   return error instanceof Error ? error.message : fallback;
+}
+
+function parseJsonArray<T>(
+  value: string,
+  label: string,
+  isItem: (item: unknown) => item is T,
+): T[] {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (!Array.isArray(parsed) || !parsed.every(isItem)) throw new Error();
+    return parsed;
+  } catch {
+    throw new Error(`${label} must be a valid JSON array.`);
+  }
+
+  function isRecommendation(value: unknown): value is CustomerRecommendation {
+    if (!value || typeof value !== "object") return false;
+    const item = value as Record<string, unknown>;
+    return (
+      typeof item.name === "string" &&
+      typeof item.location === "string" &&
+      typeof item.quote === "string"
+    );
+  }
+
+  function isFaq(value: unknown): value is StorefrontFaq {
+    if (!value || typeof value !== "object") return false;
+    const item = value as Record<string, unknown>;
+    return (
+      typeof item.question === "string" && typeof item.answer === "string"
+    );
+  }
 }
 
 function StageToggles({
@@ -253,6 +289,12 @@ export function YardSettings({
   customDomainAllowed,
   logoUrl,
   brandColor,
+  heroTagline,
+  aboutStory,
+  instagramUrl,
+  tiktokUrl,
+  testimonialsJson,
+  faqsJson,
   documentAuditLogs,
   onChanged,
 }: {
@@ -262,6 +304,12 @@ export function YardSettings({
   customDomainAllowed: boolean;
   logoUrl: string | null;
   brandColor: string;
+  heroTagline: string | null;
+  aboutStory: string | null;
+  instagramUrl: string | null;
+  tiktokUrl: string | null;
+  testimonialsJson: CustomerRecommendation[];
+  faqsJson: StorefrontFaq[];
   documentAuditLogs: DocumentAuditLog[];
   onChanged: () => void;
 }) {
@@ -299,6 +347,14 @@ export function YardSettings({
   const [savingDomain, setSavingDomain] = useState(false);
   const [logo, setLogo] = useState(logoUrl ?? "");
   const [color, setColor] = useState(brandColor);
+  const [hero, setHero] = useState(heroTagline ?? "");
+  const [about, setAbout] = useState(aboutStory ?? "");
+  const [instagram, setInstagram] = useState(instagramUrl ?? "");
+  const [tiktok, setTiktok] = useState(tiktokUrl ?? "");
+  const [testimonials, setTestimonials] = useState(
+    JSON.stringify(testimonialsJson, null, 2),
+  );
+  const [faqs, setFaqs] = useState(JSON.stringify(faqsJson, null, 2));
   const [savingBranding, setSavingBranding] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
 
@@ -327,7 +383,22 @@ export function YardSettings({
   useEffect(() => {
     setLogo(logoUrl ?? "");
     setColor(brandColor);
-  }, [logoUrl, brandColor]);
+    setHero(heroTagline ?? "");
+    setAbout(aboutStory ?? "");
+    setInstagram(instagramUrl ?? "");
+    setTiktok(tiktokUrl ?? "");
+    setTestimonials(JSON.stringify(testimonialsJson, null, 2));
+    setFaqs(JSON.stringify(faqsJson, null, 2));
+  }, [
+    logoUrl,
+    brandColor,
+    heroTagline,
+    aboutStory,
+    instagramUrl,
+    tiktokUrl,
+    testimonialsJson,
+    faqsJson,
+  ]);
 
   async function saveDepositForm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -441,20 +512,40 @@ export function YardSettings({
         onSubmit={(event) => {
           event.preventDefault();
           setSavingBranding(true);
+          let testimonialsJsonValue: CustomerRecommendation[];
+          let faqsJsonValue: StorefrontFaq[];
+          try {
+            testimonialsJsonValue = parseJsonArray(
+              testimonials,
+              "Customer reviews",
+              isRecommendation,
+            );
+            faqsJsonValue = parseJsonArray(faqs, "FAQs", isFaq);
+          } catch (error) {
+            toast.error(errorMessage(error, "Check your JSON fields."));
+            setSavingBranding(false);
+            return;
+          }
           void saveBranding({
             data: {
               logoUrl: logo.trim() || null,
               brandColor: color,
+              heroTagline: hero.trim() || null,
+              aboutStory: about.trim() || null,
+              instagramUrl: instagram.trim() || null,
+              tiktokUrl: tiktok.trim() || null,
+              testimonialsJson: testimonialsJsonValue,
+              faqsJson: faqsJsonValue,
             },
           })
             .then(() => {
-              toast.success("White-label branding saved.");
+              toast.success("Enterprise brand & storefront saved.");
               onChanged();
             })
             .catch((error: unknown) => {
               console.error("Could not save yard branding", error);
               toast.error(
-                errorMessage(error, "Could not save white-label branding."),
+                errorMessage(error, "Could not save the storefront."),
               );
             })
             .finally(() => setSavingBranding(false));
@@ -463,7 +554,7 @@ export function YardSettings({
       >
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="font-semibold">White-label branding</h3>
+            <h3 className="font-semibold">Enterprise Brand &amp; Storefront</h3>
             {!customDomainAllowed && (
               <span className="rounded-full bg-amber-500/15 px-2.5 py-1 text-xs font-semibold text-amber-800">
                 Enterprise Feature
@@ -471,7 +562,8 @@ export function YardSettings({
             )}
           </div>
           <p className="mt-1 text-sm text-muted-foreground">
-            Use your yard logo and brand color on your showroom and workspaces.
+            Customize the flagship experience shown to buyers. This preview is
+            available on every plan; editing is reserved for Enterprise.
           </p>
         </div>
         <label className="block space-y-1.5 text-sm font-medium">
@@ -537,12 +629,87 @@ export function YardSettings({
             {color}
           </span>
         </label>
+        <label className="block space-y-1.5 text-sm font-medium">
+          Hero Tagline
+          <input
+            value={hero}
+            onChange={(event) => setHero(event.target.value)}
+            disabled={!customDomainAllowed}
+            maxLength={180}
+            placeholder="Your trusted partner for quality cars in Kenya"
+            className={inputClass}
+          />
+        </label>
+        <label className="block space-y-1.5 text-sm font-medium">
+          About Our Yard
+          <textarea
+            value={about}
+            onChange={(event) => setAbout(event.target.value)}
+            disabled={!customDomainAllowed}
+            maxLength={3000}
+            rows={5}
+            placeholder="Tell buyers about your yard, service, and expertise."
+            className={`${inputClass} h-auto py-2`}
+          />
+        </label>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="block space-y-1.5 text-sm font-medium">
+            Instagram URL
+            <input
+              type="url"
+              value={instagram}
+              onChange={(event) => setInstagram(event.target.value)}
+              disabled={!customDomainAllowed}
+              maxLength={2048}
+              placeholder="https://instagram.com/youryard"
+              className={inputClass}
+            />
+          </label>
+          <label className="block space-y-1.5 text-sm font-medium">
+            TikTok URL
+            <input
+              type="url"
+              value={tiktok}
+              onChange={(event) => setTiktok(event.target.value)}
+              disabled={!customDomainAllowed}
+              maxLength={2048}
+              placeholder="https://tiktok.com/@youryard"
+              className={inputClass}
+            />
+          </label>
+        </div>
+        <label className="block space-y-1.5 text-sm font-medium">
+          Customer Reviews (JSON)
+          <textarea
+            value={testimonials}
+            onChange={(event) => setTestimonials(event.target.value)}
+            disabled={!customDomainAllowed}
+            rows={10}
+            className={`${inputClass} h-auto py-2 font-mono text-xs`}
+          />
+          <span className="block text-xs font-normal text-muted-foreground">
+            Array of objects with name, location, and quote.
+          </span>
+        </label>
+        <label className="block space-y-1.5 text-sm font-medium">
+          FAQs (JSON)
+          <textarea
+            value={faqs}
+            onChange={(event) => setFaqs(event.target.value)}
+            disabled={!customDomainAllowed}
+            rows={10}
+            className={`${inputClass} h-auto py-2 font-mono text-xs`}
+          />
+          <span className="block text-xs font-normal text-muted-foreground">
+            Array of objects with question and answer.
+          </span>
+        </label>
         <button
           type="submit"
           disabled={!customDomainAllowed || savingBranding || uploadingLogo}
           className="h-10 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
         >
-          {savingBranding ? "Saving…" : "Save branding"}
+          {savingBranding ? "Saving…" : "Save brand & storefront"}
         </button>
       </form>
       <form

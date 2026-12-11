@@ -17,6 +17,7 @@ import { Route as ManagerRouteImport } from './routes/manager'
 import { Route as OwnerRouteImport } from './routes/owner'
 import { Route as SalesRouteImport } from './routes/sales'
 import { Route as SalespersonRouteImport } from './routes/salesperson'
+import { Route as SitemapXmlRouteImport } from './routes/sitemap.xml'
 import { Route as ApiLogbooksRouteImport } from './routes/api.logbooks'
 import { Route as ApiVehicleImagesRouteImport } from './routes/api.vehicle-images'
 import { Route as ApiYardLogoRouteImport } from './routes/api.yard-logo'
@@ -78,6 +79,11 @@ const SalesRoute = SalesRouteImport.update({
 const SalespersonRoute = SalespersonRouteImport.update({
   id: '/salesperson',
   path: '/salesperson',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SitemapXmlRoute = SitemapXmlRouteImport.update({
+  id: '/sitemap.xml',
+  path: '/sitemap.xml',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiLogbooksRoute = ApiLogbooksRouteImport.update({
@@ -205,6 +211,7 @@ export interface FileRoutesByFullPath {
   '/owner': typeof OwnerRoute
   '/sales': typeof SalesRoute
   '/salesperson': typeof SalespersonRoute
+  '/sitemap.xml': typeof SitemapXmlRoute
   '/api/logbooks': typeof ApiLogbooksRouteWithChildren
   '/api/vehicle-images': typeof ApiVehicleImagesRouteWithChildren
   '/api/yard-logo': typeof ApiYardLogoRoute
@@ -237,6 +244,7 @@ export interface FileRoutesByTo {
   '/owner': typeof OwnerRoute
   '/sales': typeof SalesRoute
   '/salesperson': typeof SalespersonRoute
+  '/sitemap.xml': typeof SitemapXmlRoute
   '/api/logbooks': typeof ApiLogbooksRouteWithChildren
   '/api/vehicle-images': typeof ApiVehicleImagesRouteWithChildren
   '/api/yard-logo': typeof ApiYardLogoRoute
@@ -269,6 +277,7 @@ export interface FileRoutesById {
   '/owner': typeof OwnerRoute
   '/sales': typeof SalesRoute
   '/salesperson': typeof SalespersonRoute
+  '/sitemap.xml': typeof SitemapXmlRoute
   '/api/logbooks': typeof ApiLogbooksRouteWithChildren
   '/api/vehicle-images': typeof ApiVehicleImagesRouteWithChildren
   '/api/yard-logo': typeof ApiYardLogoRoute
@@ -303,6 +312,7 @@ export interface FileRouteTypes {
     | '/owner'
     | '/sales'
     | '/salesperson'
+    | '/sitemap.xml'
     | '/api/logbooks'
     | '/api/vehicle-images'
     | '/api/yard-logo'
@@ -335,6 +345,7 @@ export interface FileRouteTypes {
     | '/owner'
     | '/sales'
     | '/salesperson'
+    | '/sitemap.xml'
     | '/api/logbooks'
     | '/api/vehicle-images'
     | '/api/yard-logo'
@@ -366,6 +377,7 @@ export interface FileRouteTypes {
     | '/owner'
     | '/sales'
     | '/salesperson'
+    | '/sitemap.xml'
     | '/api/logbooks'
     | '/api/vehicle-images'
     | '/api/yard-logo'
@@ -399,6 +411,7 @@ export interface RootRouteChildren {
   OwnerRoute: typeof OwnerRoute
   SalesRoute: typeof SalesRoute
   SalespersonRoute: typeof SalespersonRoute
+  SitemapXmlRoute: typeof SitemapXmlRoute
   ApiLogbooksRoute: typeof ApiLogbooksRouteWithChildren
   ApiVehicleImagesRoute: typeof ApiVehicleImagesRouteWithChildren
   ApiYardLogoRoute: typeof ApiYardLogoRoute
@@ -475,6 +488,13 @@ declare module '@tanstack/react-router' {
       path: '/salesperson'
       fullPath: '/salesperson'
       preLoaderRoute: typeof SalespersonRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/sitemap.xml': {
+      id: '/sitemap.xml'
+      path: '/sitemap.xml'
+      fullPath: '/sitemap.xml'
+      preLoaderRoute: typeof SitemapXmlRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/logbooks': {
@@ -678,6 +698,7 @@ const rootRouteChildren: RootRouteChildren = {
   OwnerRoute: OwnerRoute,
   SalesRoute: SalesRoute,
   SalespersonRoute: SalespersonRoute,
+  SitemapXmlRoute: SitemapXmlRoute,
   ApiLogbooksRoute: ApiLogbooksRouteWithChildren,
   ApiVehicleImagesRoute: ApiVehicleImagesRouteWithChildren,
   ApiYardLogoRoute: ApiYardLogoRoute,

@@ -173,6 +173,22 @@ const customDomainSchema = z.object({
     .nullable()
     .transform((value) => value?.replace(/^www\./, "") ?? null),
 });
+const socialUrlSchema = z
+  .string()
+  .trim()
+  .max(2048)
+  .superRefine((value, context) => {
+    try {
+      const url = new URL(value);
+      if (url.protocol === "https:" || url.protocol === "http:") return;
+    } catch {
+      // Report invalid URLs through the schema issue below.
+    }
+    context.addIssue({
+      code: "custom",
+      message: "Enter a valid HTTP(S) URL.",
+    });
+  });
 const yardBrandingSchema = z.object({
   logoUrl: z
     .string()
@@ -201,6 +217,27 @@ const yardBrandingSchema = z.object({
   brandColor: z
     .string()
     .regex(/^#[0-9a-fA-F]{6}$/, "Choose a valid six-digit hex color."),
+  heroTagline: z.string().trim().max(180).nullable(),
+  aboutStory: z.string().trim().max(3000).nullable(),
+  instagramUrl: socialUrlSchema.nullable(),
+  tiktokUrl: socialUrlSchema.nullable(),
+  testimonialsJson: z
+    .array(
+      z.object({
+        name: z.string().trim().min(1).max(100),
+        location: z.string().trim().min(1).max(100),
+        quote: z.string().trim().min(1).max(500),
+      }),
+    )
+    .max(20),
+  faqsJson: z
+    .array(
+      z.object({
+        question: z.string().trim().min(1).max(180),
+        answer: z.string().trim().min(1).max(1000),
+      }),
+    )
+    .max(20),
 });
 const customerDepositSettingsSchema = z
   .object({
@@ -1160,10 +1197,26 @@ export const updateYardBranding = createServerFn({ method: "POST" })
         update dealers
         set logo_url = ${data.logoUrl},
           brand_color = ${data.brandColor},
+          hero_tagline = ${data.heroTagline},
+          about_story = ${data.aboutStory},
+          instagram_url = ${data.instagramUrl},
+          tiktok_url = ${data.tiktokUrl},
+          testimonials_json = ${JSON.stringify(data.testimonialsJson)}::jsonb,
+          faqs_json = ${JSON.stringify(data.faqsJson)}::jsonb,
           updated_at = now()
         where id = ${yardId}
       `;
-      return { yardId, logoUrl: data.logoUrl, brandColor: data.brandColor };
+      return {
+        yardId,
+        logoUrl: data.logoUrl,
+        brandColor: data.brandColor,
+        heroTagline: data.heroTagline,
+        aboutStory: data.aboutStory,
+        instagramUrl: data.instagramUrl,
+        tiktokUrl: data.tiktokUrl,
+        testimonialsJson: data.testimonialsJson,
+        faqsJson: data.faqsJson,
+      };
     });
   });
 
@@ -3084,6 +3137,16 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
           custom_domain: string | null;
           logo_url: string | null;
           brand_color: string;
+          hero_tagline: string | null;
+          about_story: string | null;
+          instagram_url: string | null;
+          tiktok_url: string | null;
+          testimonials_json: {
+            name: string;
+            location: string;
+            quote: string;
+          }[];
+          faqs_json: { question: string; answer: string }[];
           deposit_enabled: boolean;
           deposit_amount_kes: string | null;
           payment_method: "paybill" | "till" | "pochi" | "phone";
@@ -3094,7 +3157,8 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
         }[]
       >`
         select showroom_name, slug, plan_tier, scheduled_plan_tier, custom_domain,
-          logo_url, brand_color,
+          logo_url, brand_color, hero_tagline, about_story, instagram_url,
+          tiktok_url, testimonials_json, faqs_json,
           deposit_enabled, deposit_amount_kes::text,
           payment_method, payment_number, payment_account, payment_account_name,
           whatsapp_phone
@@ -3517,6 +3581,12 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
         customDomain: dealer.custom_domain,
         logoUrl: dealer.logo_url,
         brandColor: dealer.brand_color,
+        heroTagline: dealer.hero_tagline,
+        aboutStory: dealer.about_story,
+        instagramUrl: dealer.instagram_url,
+        tiktokUrl: dealer.tiktok_url,
+        testimonialsJson: dealer.testimonials_json,
+        faqsJson: dealer.faqs_json,
         activeVehicleCount: activeInventory.active_vehicle_count,
         allowVideoUrl: billingPlan(effectiveTier).allowVideoUrl,
         allowCustomDomain: billingPlan(effectiveTier).allowCustomDomain,

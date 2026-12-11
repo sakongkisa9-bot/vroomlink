@@ -29,6 +29,7 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { YardQrCodeButton } from "@/components/YardQrCodeButton";
 import { VehiclePhotoGallery } from "@/components/VehiclePhotoGallery";
 import { VehicleWalkaroundVideo } from "@/components/VehicleWalkaroundVideo";
+import { EnterpriseStorefront } from "@/components/EnterpriseStorefront";
 import {
   Dialog,
   DialogContent,
@@ -56,17 +57,35 @@ export const Route = createFileRoute("/y/$slug/")({
     if (!marketplace.yard) throw notFound();
     return marketplace;
   },
-  head: ({ loaderData }) => ({
-    meta: loaderData
-      ? [
-          { title: `${loaderData.yard?.name ?? "Yard"} | Public Showroom` },
-          {
-            name: "description",
-            content: `Browse vehicles at ${loaderData.yard?.name ?? "this yard"}.`,
-          },
-        ]
-      : [{ title: "Public showroom unavailable" }],
-  }),
+  head: ({ loaderData }) => {
+    const yard = loaderData?.yard;
+    if (yard?.plan_tier === "enterprise") {
+      const title = `${yard.name} — Cars for Sale in ${yard.location || "Kenya"}`;
+      const description =
+        yard.hero_tagline ||
+        yard.about_story ||
+        "Browse verified vehicles in stock.";
+      return {
+        meta: [
+          { title },
+          { name: "description", content: description },
+          { property: "og:title", content: title },
+          { property: "og:description", content: description },
+        ],
+      };
+    }
+    return {
+      meta: loaderData
+        ? [
+            { title: `${yard?.name ?? "Yard"} | Public Showroom` },
+            {
+              name: "description",
+              content: `Browse vehicles at ${yard?.name ?? "this yard"}.`,
+            },
+          ]
+        : [{ title: "Public showroom unavailable" }],
+    };
+  },
   notFoundComponent: () => (
     <div className="min-h-screen bg-[#091113] px-5 py-20 text-center text-slate-200">
       <p className="text-lg font-semibold">
@@ -208,6 +227,10 @@ function PublicYardShowroom() {
   }, []);
 
   if (!yard) return null;
+
+  if (yard.plan_tier === "enterprise") {
+    return <EnterpriseStorefront yard={yard} vehicles={vehicles} />;
+  }
 
   return (
     <div

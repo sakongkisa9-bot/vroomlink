@@ -1,0 +1,523 @@
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type CSSProperties,
+} from "react";
+import {
+  ChevronDown,
+  Instagram,
+  MapPin,
+  MessageCircle,
+  Search,
+  Sparkles,
+} from "lucide-react";
+import { YardLogo } from "@/components/YardLogo";
+import type { PublicVehicle, PublicYard } from "@/lib/catalog.types";
+import { formatKsh, formatKenyaWhatsAppNumber } from "@/lib/format";
+
+type EnterpriseStorefrontProps = {
+  yard: PublicYard;
+  vehicles: PublicVehicle[];
+};
+
+type FilterSelectProps = {
+  label: string;
+  value: string;
+  options: string[];
+  onChange: (value: string) => void;
+};
+
+function FilterSelect({
+  label,
+  value,
+  options,
+  onChange,
+}: FilterSelectProps) {
+  return (
+    <label className="space-y-1 text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">
+      {label}
+      <select
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium normal-case tracking-normal text-slate-900 outline-none transition focus:border-[var(--brand-primary)]"
+      >
+        {options.map((option) => (
+          <option key={option} value={option}>
+            {option}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function vehicleWhatsAppUrl(
+  phone: string | null | undefined,
+  yardName: string,
+  vehicle: PublicVehicle,
+) {
+  const formatted = formatKenyaWhatsAppNumber(phone);
+  if (!formatted) return null;
+  const message = `Hello ${yardName}, I am interested in the ${vehicle.year} ${vehicle.make} ${vehicle.model}.`;
+  return `https://wa.me/${formatted}?text=${encodeURIComponent(message)}`;
+}
+
+export function EnterpriseStorefront({
+  yard,
+  vehicles,
+}: EnterpriseStorefrontProps) {
+  const [query, setQuery] = useState("");
+  const [minPrice, setMinPrice] = useState("");
+  const [maxPrice, setMaxPrice] = useState("");
+  const [color, setColor] = useState("All");
+  const [maxMileage, setMaxMileage] = useState("");
+  const [bodyType, setBodyType] = useState("All");
+  const [fuel, setFuel] = useState("All");
+  const [drive, setDrive] = useState("All");
+
+  useEffect(() => {
+    const title = `${yard.name} — Cars for Sale in ${yard.location || "Kenya"}`;
+    const description =
+      yard.hero_tagline ||
+      yard.about_story ||
+      "Browse verified vehicles in stock.";
+    document.title = title;
+
+    let meta = document.querySelector<HTMLMetaElement>(
+      'meta[name="description"]',
+    );
+    if (!meta) {
+      meta = document.createElement("meta");
+      meta.name = "description";
+      document.head.appendChild(meta);
+    }
+    meta.content = description;
+  }, [yard.about_story, yard.hero_tagline, yard.location, yard.name]);
+
+  const optionValues = (field: "color" | "body_type" | "fuel" | "drive") =>
+    [
+      "All",
+      ...Array.from(
+        new Set(
+          vehicles
+            .map((vehicle) => vehicle[field])
+            .filter((value): value is string => Boolean(value)),
+        ),
+      ).sort(),
+    ];
+
+  const colors = optionValues("color");
+  const bodyTypes = optionValues("body_type");
+  const fuels = optionValues("fuel");
+  const drives = optionValues("drive");
+
+  const results = useMemo(() => {
+    const normalizedQuery = query.trim().toLowerCase();
+    const minimum = Number(minPrice);
+    const maximum = Number(maxPrice);
+    const mileage = Number(maxMileage);
+    return vehicles.filter((vehicle) => {
+      if (
+        normalizedQuery &&
+        !`${vehicle.year} ${vehicle.make} ${vehicle.model}`
+          .toLowerCase()
+          .includes(normalizedQuery)
+      )
+        return false;
+      if (minPrice !== "" && vehicle.price_ksh < minimum) return false;
+      if (maxPrice !== "" && vehicle.price_ksh > maximum) return false;
+      if (color !== "All" && vehicle.color !== color) return false;
+      if (
+        maxMileage !== "" &&
+        Number.isFinite(mileage) &&
+        vehicle.mileage_km > mileage
+      )
+        return false;
+      if (bodyType !== "All" && vehicle.body_type !== bodyType) return false;
+      if (fuel !== "All" && vehicle.fuel !== fuel) return false;
+      if (drive !== "All" && vehicle.drive !== drive) return false;
+      return true;
+    });
+  }, [
+    bodyType,
+    color,
+    drive,
+    fuel,
+    maxMileage,
+    maxPrice,
+    minPrice,
+    query,
+    vehicles,
+  ]);
+
+  const brandStyle = {
+    "--brand-primary": yard.brand_color ?? "#14b8a6",
+  } as CSSProperties;
+  const whatsappNumber = formatKenyaWhatsAppNumber(yard.whatsapp_phone);
+  const whatsappUrl = whatsappNumber
+    ? `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(
+        `Hello ${yard.name}, I would like to enquire about your vehicles.`,
+      )}`
+    : null;
+
+  return (
+    <div
+      className="enterprise-storefront min-h-screen bg-[#f7f8f6] text-slate-950"
+      style={brandStyle}
+    >
+      <nav className="enterprise-enter sticky top-0 z-40 border-b border-slate-200/80 bg-white/95 backdrop-blur">
+        <div className="mx-auto flex max-w-7xl items-center justify-between px-5 py-4 sm:px-8">
+          <a href="#top" className="flex items-center gap-3">
+            <YardLogo
+              logoUrl={yard.logo_url}
+              name={yard.name}
+              className="h-11 w-11"
+            />
+            <span className="font-display text-lg font-bold sm:text-xl">
+              {yard.name}
+            </span>
+          </a>
+          <a
+            href="#inventory"
+            className="rounded-full border border-slate-300 px-4 py-2 text-sm font-semibold transition hover:border-[var(--brand-primary)] hover:text-[var(--brand-primary)]"
+          >
+            Browse cars
+          </a>
+        </div>
+      </nav>
+
+      <header id="top" className="relative overflow-hidden bg-slate-950">
+        <div
+          className="absolute inset-0 opacity-25"
+          style={{
+            background: `radial-gradient(circle at 80% 20%, var(--brand-primary), transparent 42%)`,
+          }}
+        />
+        <div className="relative mx-auto grid min-h-[560px] max-w-7xl items-center gap-10 px-5 py-20 sm:px-8 lg:grid-cols-[1.15fr_.85fr]">
+          <div className="enterprise-enter">
+            <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-4 py-2 text-sm font-semibold text-white">
+              <Sparkles className="h-4 w-4 text-[var(--brand-primary)]" />
+              {yard.name}
+            </div>
+            <h1 className="max-w-4xl font-display text-4xl font-bold leading-tight text-white sm:text-6xl">
+              {yard.hero_tagline ??
+                `Find your next car at ${yard.name}, with confidence.`}
+            </h1>
+            <p className="mt-6 flex items-center gap-2 text-lg text-slate-300">
+              <MapPin className="h-5 w-5 text-[var(--brand-primary)]" />
+              {yard.location}
+            </p>
+            <div className="mt-8 flex flex-wrap gap-3">
+              <a
+                href="#inventory"
+                className="enterprise-lift rounded-full bg-[var(--brand-primary)] px-6 py-3 font-semibold text-slate-950"
+              >
+                Explore available cars
+              </a>
+              {whatsappUrl && (
+                <a
+                  href={whatsappUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="enterprise-lift rounded-full border border-white/30 px-6 py-3 font-semibold text-white"
+                >
+                  Talk to our team
+                </a>
+              )}
+            </div>
+          </div>
+          <div className="enterprise-enter enterprise-enter-delay rounded-[2rem] border border-white/15 bg-white/10 p-8 text-white backdrop-blur">
+            <p className="text-sm font-semibold uppercase tracking-[0.16em] text-[var(--brand-primary)]">
+              Welcome to {yard.name}
+            </p>
+            <p className="mt-4 text-lg leading-8 text-slate-200">
+              {yard.about_story ??
+                "A trusted Kenyan dealership offering carefully selected vehicles, clear guidance, and responsive support."}
+            </p>
+          </div>
+        </div>
+      </header>
+
+      <main>
+        <section id="inventory" className="mx-auto max-w-7xl px-5 py-16 sm:px-8">
+          <div className="mb-8">
+            <p className="text-sm font-bold uppercase tracking-[0.16em] text-[var(--brand-primary)]">
+              Available inventory
+            </p>
+            <h2 className="mt-2 font-display text-3xl font-bold sm:text-4xl">
+              Find the right vehicle
+            </h2>
+          </div>
+
+          <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <label className="space-y-1 text-xs font-semibold uppercase tracking-[0.12em] text-slate-500 sm:col-span-2">
+                Search (Make / Model / Year)
+                <span className="relative block">
+                  <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    placeholder="Try Toyota Prado 2019"
+                    className="h-11 w-full rounded-xl border border-slate-200 pl-10 pr-3 text-sm normal-case tracking-normal text-slate-900 outline-none transition focus:border-[var(--brand-primary)]"
+                  />
+                </span>
+              </label>
+              <label className="space-y-1 text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">
+                Min Price (KSh)
+                <input
+                  type="number"
+                  min="0"
+                  value={minPrice}
+                  onChange={(event) => setMinPrice(event.target.value)}
+                  className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm normal-case tracking-normal text-slate-900 outline-none transition focus:border-[var(--brand-primary)]"
+                />
+              </label>
+              <label className="space-y-1 text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">
+                Max Price (KSh)
+                <input
+                  type="number"
+                  min="0"
+                  value={maxPrice}
+                  onChange={(event) => setMaxPrice(event.target.value)}
+                  className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm normal-case tracking-normal text-slate-900 outline-none transition focus:border-[var(--brand-primary)]"
+                />
+              </label>
+              <FilterSelect
+                label="Color"
+                value={color}
+                options={colors}
+                onChange={setColor}
+              />
+              <label className="space-y-1 text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">
+                Max Mileage (km)
+                <input
+                  type="number"
+                  min="0"
+                  value={maxMileage}
+                  onChange={(event) => setMaxMileage(event.target.value)}
+                  className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm normal-case tracking-normal text-slate-900 outline-none transition focus:border-[var(--brand-primary)]"
+                />
+              </label>
+              <FilterSelect
+                label="Body Type"
+                value={bodyType}
+                options={bodyTypes}
+                onChange={setBodyType}
+              />
+              <FilterSelect
+                label="Fuel"
+                value={fuel}
+                options={fuels}
+                onChange={setFuel}
+              />
+              <FilterSelect
+                label="Drive"
+                value={drive}
+                options={drives}
+                onChange={setDrive}
+              />
+            </div>
+          </div>
+
+          <p className="mt-6 text-sm font-semibold text-slate-500">
+            {results.length} {results.length === 1 ? "vehicle" : "vehicles"} found
+          </p>
+          <div className="mt-5 grid gap-6 md:grid-cols-2 xl:grid-cols-3">
+            {results.map((vehicle) => {
+              const whatsapp = vehicleWhatsAppUrl(
+                yard.whatsapp_phone,
+                yard.name,
+                vehicle,
+              );
+              return (
+                <article
+                  key={vehicle.id}
+                  className="enterprise-lift overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm"
+                >
+                  {vehicle.images[0] ? (
+                    <img
+                      src={vehicle.images[0]}
+                      alt={`${vehicle.year} ${vehicle.make} ${vehicle.model}`}
+                      className="h-56 w-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-56 items-center justify-center bg-slate-100 text-sm font-semibold text-slate-500">
+                      Image coming soon
+                    </div>
+                  )}
+                  <div className="p-5">
+                    <div className="flex items-start justify-between gap-3">
+                      <h3 className="font-display text-xl font-bold">
+                        {vehicle.year} {vehicle.make} {vehicle.model}
+                      </h3>
+                      <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">
+                        {vehicle.status}
+                      </span>
+                    </div>
+                    <p className="mt-3 text-xl font-bold text-[var(--brand-primary)]">
+                      {formatKsh(vehicle.price_ksh)}
+                    </p>
+                    <div className="mt-4 flex flex-wrap gap-2 text-xs font-semibold text-slate-600">
+                      <span>{vehicle.mileage_km.toLocaleString()} km</span>
+                      <span>{vehicle.transmission}</span>
+                      <span>{vehicle.fuel}</span>
+                      {vehicle.drive && <span>{vehicle.drive}</span>}
+                    </div>
+                    {whatsapp && (
+                      <a
+                        href={whatsapp}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="mt-5 flex h-11 items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] font-semibold text-slate-950 transition hover:brightness-110"
+                      >
+                        <MessageCircle className="h-4 w-4" />
+                        Ask about this car
+                      </a>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+          {results.length === 0 && (
+            <div className="mt-5 rounded-3xl border border-dashed border-slate-300 p-10 text-center text-slate-500">
+              No vehicles match those filters.
+            </div>
+          )}
+        </section>
+
+        <section className="bg-slate-100">
+          <div className="mx-auto max-w-7xl px-5 py-16 sm:px-8">
+            <p className="text-sm font-bold uppercase tracking-[0.16em] text-[var(--brand-primary)]">
+              Customer recommendations
+            </p>
+            <h2 className="mt-2 font-display text-3xl font-bold">
+              Trusted by Kenyan buyers
+            </h2>
+            <div className="mt-8 grid gap-5 md:grid-cols-3">
+              {(yard.testimonials_json ?? []).map((review, index) => (
+                <blockquote
+                  key={`${review.name}-${index}`}
+                  className="enterprise-lift rounded-3xl border border-slate-200 bg-white p-6"
+                >
+                  <p className="text-lg leading-8 text-slate-700">
+                    “{review.quote}”
+                  </p>
+                  <footer className="mt-5">
+                    <p className="font-bold">{review.name}</p>
+                    <p className="text-sm text-slate-500">{review.location}</p>
+                  </footer>
+                </blockquote>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        <section className="mx-auto max-w-4xl px-5 py-16 sm:px-8">
+          <p className="text-sm font-bold uppercase tracking-[0.16em] text-[var(--brand-primary)]">
+            Frequently asked questions
+          </p>
+          <h2 className="mt-2 font-display text-3xl font-bold">
+            Buying with {yard.name}
+          </h2>
+          <div className="mt-8 space-y-3">
+            {(yard.faqs_json ?? []).map((faq, index) => (
+              <details
+                key={`${faq.question}-${index}`}
+                className="enterprise-faq rounded-2xl border border-slate-200 bg-white px-5"
+              >
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-4 py-5 font-semibold">
+                  {faq.question}
+                  <ChevronDown className="h-5 w-5 shrink-0 transition" />
+                </summary>
+                <p className="pb-5 leading-7 text-slate-600">{faq.answer}</p>
+              </details>
+            ))}
+          </div>
+        </section>
+      </main>
+
+      <footer className="bg-slate-950 text-slate-300">
+        <div className="mx-auto grid max-w-7xl gap-10 px-5 py-14 sm:px-8 md:grid-cols-3">
+          <div>
+            <div className="flex items-center gap-3 text-white">
+              <YardLogo
+                logoUrl={yard.logo_url}
+                name={yard.name}
+                className="h-12 w-12"
+              />
+              <p className="font-display text-xl font-bold">{yard.name}</p>
+            </div>
+            <p className="mt-4 leading-7">{yard.about_story}</p>
+          </div>
+          <div>
+            <h3 className="font-display font-bold text-white">Visit & contact</h3>
+            <p className="mt-4 flex items-start gap-2">
+              <MapPin className="mt-1 h-4 w-4 shrink-0" />
+              {yard.location}
+            </p>
+            {yard.whatsapp_phone && (
+              <p className="mt-3">{yard.whatsapp_phone}</p>
+            )}
+            {yard.contact_email && (
+              <a
+                href={`mailto:${yard.contact_email}`}
+                className="mt-3 block hover:text-white"
+              >
+                {yard.contact_email}
+              </a>
+            )}
+          </div>
+          <div>
+            <h3 className="font-display font-bold text-white">
+              Dealership terms & privacy
+            </h3>
+            <p className="mt-4 leading-7">
+              Vehicle availability, pricing, and finance terms are confirmed
+              before purchase. Personal details are used only to respond to your
+              enquiry and arrange your vehicle.
+            </p>
+          </div>
+        </div>
+      </footer>
+
+      <div className="fixed bottom-5 right-5 z-50 flex flex-col gap-3">
+        {whatsappUrl && (
+          <a
+            href={whatsappUrl}
+            target="_blank"
+            rel="noreferrer"
+            aria-label="Chat with us on WhatsApp"
+            className="enterprise-social flex h-14 w-14 items-center justify-center rounded-full bg-[#25D366] text-white shadow-xl"
+          >
+            <MessageCircle className="h-6 w-6" />
+          </a>
+        )}
+        {yard.instagram_url && (
+          <a
+            href={yard.instagram_url}
+            target="_blank"
+            rel="noreferrer"
+            aria-label="Visit our Instagram"
+            className="enterprise-social flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-[#833AB4] via-[#FD1D1D] to-[#FCAF45] text-white shadow-xl"
+          >
+            <Instagram className="h-6 w-6" />
+          </a>
+        )}
+        {yard.tiktok_url && (
+          <a
+            href={yard.tiktok_url}
+            target="_blank"
+            rel="noreferrer"
+            aria-label="Visit our TikTok"
+            className="enterprise-social flex h-14 w-14 items-center justify-center rounded-full bg-black text-white shadow-xl"
+          >
+            <span className="text-xl font-bold">♪</span>
+          </a>
+        )}
+      </div>
+    </div>
+  );
+}

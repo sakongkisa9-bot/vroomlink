@@ -756,6 +756,12 @@ export function DealerWorkspace({
               customDomainAllowed={liveDashboard.allowCustomDomain}
               logoUrl={liveDashboard.logoUrl}
               brandColor={liveDashboard.brandColor}
+              heroTagline={liveDashboard.heroTagline}
+              aboutStory={liveDashboard.aboutStory}
+              instagramUrl={liveDashboard.instagramUrl}
+              tiktokUrl={liveDashboard.tiktokUrl}
+              testimonialsJson={liveDashboard.testimonialsJson}
+              faqsJson={liveDashboard.faqsJson}
               documentAuditLogs={liveDashboard.documentAuditLogs}
               onChanged={() => void loadOwnerDashboard()}
             />

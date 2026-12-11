@@ -15,6 +15,24 @@ export type PublicYard = {
   payment_account?: string | null;
   payment_account_name?: string | null;
   whatsapp_phone?: string | null;
+  contact_email?: string | null;
+  hero_tagline?: string | null;
+  about_story?: string | null;
+  instagram_url?: string | null;
+  tiktok_url?: string | null;
+  testimonials_json?: CustomerRecommendation[];
+  faqs_json?: StorefrontFaq[];
+};
+
+export type CustomerRecommendation = {
+  name: string;
+  location: string;
+  quote: string;
+};
+
+export type StorefrontFaq = {
+  question: string;
+  answer: string;
 };
 
 export type PublicVehicle = {

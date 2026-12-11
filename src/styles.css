@@ -158,6 +158,67 @@
   --color-teal-400: var(--brand-primary);
 }
 
+.enterprise-storefront {
+  --brand-primary: #14b8a6;
+}
+
+.enterprise-enter {
+  animation: enterprise-enter 700ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.enterprise-enter-delay {
+  animation-delay: 180ms;
+}
+
+.enterprise-lift {
+  transition:
+    transform 220ms ease,
+    box-shadow 220ms ease,
+    filter 220ms ease;
+}
+
+.enterprise-lift:hover {
+  transform: translateY(-6px);
+  box-shadow: 0 18px 45px rgb(15 23 42 / 0.12);
+}
+
+.enterprise-social {
+  transition:
+    transform 180ms ease,
+    filter 180ms ease;
+  animation: enterprise-pulse 2.4s ease-in-out infinite;
+}
+
+.enterprise-social:hover {
+  transform: translateY(-4px) scale(1.06);
+  filter: brightness(1.08);
+}
+
+.enterprise-faq[open] summary svg {
+  transform: rotate(180deg);
+}
+
+@keyframes enterprise-enter {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes enterprise-pulse {
+  0%,
+  100% {
+    box-shadow: 0 10px 30px rgb(15 23 42 / 0.2);
+  }
+  50% {
+    box-shadow: 0 10px 38px rgb(15 23 42 / 0.36);
+  }
+}
+
 @layer base {
   * {
     border-color: var(--color-border);
@@ -342,11 +403,26 @@ button.bg-primary:not(:disabled):active {
     animation: none;
   }
 
+  .enterprise-enter,
+  .enterprise-social {
+    animation: none;
+  }
+
+  .enterprise-lift,
+  .enterprise-social {
+    transition: none;
+  }
+
   .vroom-card:hover,
   .vroom-btn-primary:hover,
   .vroom-btn-primary:active,
   button.bg-primary:hover,
   button.bg-primary:active {
+    transform: none;
+  }
+
+  .enterprise-lift:hover,
+  .enterprise-social:hover {
     transform: none;
   }
 }

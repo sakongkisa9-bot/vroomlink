@@ -259,7 +259,16 @@ export async function getRailwayPublicYardMarketplace(slug: string): Promise<{
   return withRailwayTransaction({}, async (transaction) => {
     const [yard] = await transaction<PublicYard[]>`
       select d.slug, d.showroom_name as name, d.location, d.logo_url,
-        d.brand_color, d.plan_tier,
+        d.brand_color, d.plan_tier, d.hero_tagline, d.about_story,
+        d.instagram_url, d.tiktok_url, d.testimonials_json, d.faqs_json,
+        (
+          select w.email from workers w
+          where w.dealer_id = d.id
+            and w.workspace_role = 'OWNER'
+            and w.is_active
+          order by w.created_at
+          limit 1
+        ) as contact_email,
         count(c.id)::integer as vehicle_count, d.deposit_enabled,
         d.whatsapp_phone,
         case when d.deposit_enabled then d.deposit_amount_kes::text end
