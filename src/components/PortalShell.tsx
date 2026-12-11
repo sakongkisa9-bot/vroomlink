@@ -209,7 +209,9 @@ function PushAlertsButton({
           role="status"
           className="basis-full text-xs font-medium text-muted-foreground"
         >
-          SW: {debugStatus?.serviceWorkerState ?? "missing"} | Permission:{" "}
+          SW:{" "}
+          {debugStatus?.serviceWorkerState === "active" ? "active" : "missing"}{" "}
+          | Permission:{" "}
           {permission} | Token: {debugStatus?.tokenPrefix ?? "missing"}
           {" | "}Server: {serverResponse || "none"} | Foreground test:{" "}
           {foregroundTestReceived ? "received" : "not received"}

@@ -161,9 +161,11 @@ function RootComponent() {
   useEffect(() => {
     if (!("serviceWorker" in navigator)) return;
 
-    void navigator.serviceWorker.register("/sw.js").catch((error: unknown) => {
-      console.error("Could not register the service worker", error);
-    });
+    void navigator.serviceWorker
+      .register("/firebase-messaging-sw.js")
+      .catch((error: unknown) => {
+        console.error("Could not register the service worker", error);
+      });
   }, []);
 
   const isPublicMarketPath =

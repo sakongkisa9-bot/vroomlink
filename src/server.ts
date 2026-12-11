@@ -39,17 +39,54 @@ importScripts(
 );
 
 firebase.initializeApp(firebaseConfig);
+
+self.addEventListener("install", (event) => {
+  event.waitUntil(self.skipWaiting());
+});
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil(self.clients.claim());
+});
+
 firebase.messaging().onBackgroundMessage((payload) => {
   console.log("[FCM SW] Background message received", payload);
   const data = payload.data || {};
   const title = data.title || "VroomLink";
   return self.registration.showNotification(title, {
     body: data.body || "",
-    icon: "/icon-192.png",
-    badge: "/icon-192.png",
     requireInteraction: true,
+    tag: "vroomlink-alert",
+    renotify: true,
     data: { url: data.url || "/" },
   });
+});
+
+self.addEventListener("push", (event) => {
+  event.waitUntil(
+    Promise.resolve()
+      .then(() => event.data.json())
+      .then((payload) => {
+        const notification = payload.notification || {};
+        const data = payload.data || {};
+        const title =
+          notification.title || data.title || "VroomLink";
+        const body = notification.body || data.body || "";
+        return self.registration.showNotification(title, {
+          body,
+          tag: "vroomlink-alert",
+          renotify: true,
+          data: { url: data.url || "/" },
+        });
+      })
+      .catch(() => {
+        return self.registration.showNotification("VroomLink", {
+          body: "",
+          tag: "vroomlink-alert",
+          renotify: true,
+          data: { url: "/" },
+        });
+      }),
+  );
 });
 
 self.addEventListener("notificationclick", (event) => {

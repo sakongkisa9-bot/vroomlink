@@ -74,12 +74,24 @@ export async function sendPushToTokens(
       });
     const response = await getMessaging(app).sendEachForMulticast({
       tokens,
+      notification: {
+        title: payload.title,
+        body: payload.body,
+      },
       data: {
         title: payload.title,
         body: payload.body,
         url: payload.url,
       },
       webpush: {
+        headers: {
+          Urgency: "high",
+        },
+        notification: {
+          title: payload.title,
+          body: payload.body,
+          requireInteraction: true,
+        },
         fcmOptions: { link: payload.url },
       },
     });
