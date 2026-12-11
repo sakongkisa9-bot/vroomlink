@@ -49,7 +49,6 @@ self.addEventListener("activate", (event) => {
 });
 
 firebase.messaging().onBackgroundMessage((payload) => {
-  console.log("[FCM SW] Background message received", payload);
   const data = payload.data || {};
   const title = data.title || "VroomLink";
   return self.registration.showNotification(title, {

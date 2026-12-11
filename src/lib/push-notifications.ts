@@ -44,10 +44,6 @@ async function getPushToken(
       : serviceWorkerRegistration.active
         ? "active"
         : "missing";
-  console.log("[FCM Client]", {
-    serviceWorkerState,
-    permission: window.Notification.permission,
-  });
 
   const app =
     getApps()[0] ??
@@ -63,9 +59,6 @@ async function getPushToken(
   });
   if (!token) throw new Error("Could not create a push notification token.");
 
-  console.log("[FCM Client]", {
-    getTokenPrefix: token.slice(0, 10),
-  });
   return {
     token,
     serviceWorkerState,
@@ -101,9 +94,6 @@ export async function syncPushNotifications(
   saveToken: SavePushToken,
 ): Promise<PushNotificationStatus | null> {
   assertPushNotificationsSupported();
-  console.log("[FCM Client]", {
-    permission: window.Notification.permission,
-  });
   if (window.Notification.permission !== "granted") return null;
 
   const config = getPushNotificationConfig();
@@ -121,7 +111,6 @@ export async function enablePushNotifications(
 ): Promise<PushNotificationStatus> {
   assertPushNotificationsSupported();
   const permission = await window.Notification.requestPermission();
-  console.log("[FCM Client]", { permission });
   if (permission !== "granted")
     throw new Error("Notification permission was not granted.");
 

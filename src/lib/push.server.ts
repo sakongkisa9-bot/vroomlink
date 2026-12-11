@@ -36,11 +36,6 @@ export async function sendPushToTokens(
   const projectId = process.env["FIREBASE_PROJECT_ID"];
   const clientEmail = process.env["FIREBASE_CLIENT_EMAIL"];
   const privateKey = process.env["FIREBASE_PRIVATE_KEY"]?.replace(/\\n/g, "\n");
-  console.log("[FCM Debug] Starting send", {
-    projectId,
-    tokenCount: tokens.length,
-    tokenPrefixes: tokens.map((token) => token.slice(0, 12)),
-  });
   if (!projectId || !clientEmail || !privateKey) {
     const error = new Error("Firebase push alerts are not configured.");
     console.error("[FCM Error]", error);
@@ -103,11 +98,6 @@ export async function sendPushToTokens(
             errorMessage: item.error?.message,
           },
     );
-    console.log("[FCM Debug] Response", {
-      successCount: response.successCount,
-      failureCount: response.failureCount,
-      results,
-    });
     const debug = {
       projectId,
       tokenCount: tokens.length,
@@ -117,10 +107,7 @@ export async function sendPushToTokens(
     };
     const failure = response.responses.find((item) => !item.success);
     if (failure?.error) {
-      console.error(
-        "[FCM Error]",
-        failure.error,
-      );
+      console.error("[FCM Error]", failure.error);
       return {
         sent: response.successCount,
         skipped: false,

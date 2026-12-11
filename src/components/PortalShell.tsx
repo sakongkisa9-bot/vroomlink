@@ -9,12 +9,8 @@ import {
   enablePushNotifications,
   getPushMessaging,
   syncPushNotifications,
-  type PushNotificationStatus,
 } from "@/lib/push-notifications";
-import {
-  savePushToken,
-  sendTestPushToCurrentUser,
-} from "@/lib/push.functions";
+import { savePushToken } from "@/lib/push.functions";
 
 type PortalShellProps = {
   title: string;
@@ -26,42 +22,11 @@ type PortalShellProps = {
 
 type PushAlertsButtonProps = {
   yardId: string;
-  debugStatus: PushNotificationStatus | null;
-  onDebugStatus: (status: PushNotificationStatus) => void;
-  serverResponse: string;
-  onServerResponse: (response: string) => void;
-  onServerDebug: (debug: FcmDebug | null) => void;
-  foregroundTestReceived: boolean;
-  onForegroundTestStart: () => void;
 };
 
-type FcmDebug = {
-  projectId: string;
-  tokenCount: number;
-  successCount: number;
-  failureCount: number;
-  results: Array<{
-    messageId?: string;
-    errorCode?: string;
-    errorMessage?: string;
-  }>;
-};
-
-function PushAlertsButton({
-  yardId,
-  debugStatus,
-  onDebugStatus,
-  serverResponse,
-  onServerResponse,
-  onServerDebug,
-  foregroundTestReceived,
-  onForegroundTestStart,
-}: PushAlertsButtonProps) {
+function PushAlertsButton({ yardId }: PushAlertsButtonProps) {
   const saveToken = useServerFn(savePushToken);
-  const sendTestPush = useServerFn(sendTestPushToCurrentUser);
   const [busy, setBusy] = useState(false);
-  const [testBusy, setTestBusy] = useState(false);
-  const [testResult, setTestResult] = useState("");
   const [permission, setPermission] = useState<
     NotificationPermission | "unknown"
   >("unknown");
@@ -83,9 +48,6 @@ function PushAlertsButton({
           data: { yardId: targetYardId, token },
         });
       })
-        .then((status) => {
-          if (status) onDebugStatus(status);
-        })
         .catch((error) => {
           console.error("Could not sync push notification token.", error);
         });
@@ -112,12 +74,12 @@ function PushAlertsButton({
     return () => {
       window.removeEventListener("appinstalled", handleAppInstalled);
     };
-  }, [saveToken, yardId, onDebugStatus]);
+  }, [saveToken, yardId]);
 
   async function enable() {
     setBusy(true);
     try {
-      const status = await enablePushNotifications(
+      await enablePushNotifications(
         yardId,
         async (targetYardId, token) => {
           await saveToken({
@@ -125,7 +87,6 @@ function PushAlertsButton({
           });
         },
       );
-      onDebugStatus(status);
       setPermission("granted");
       setShowInstallPrompt(false);
       toast.success("Push alerts enabled.");
@@ -141,82 +102,12 @@ function PushAlertsButton({
     }
   }
 
-  async function sendTestPushNotification() {
-    setTestBusy(true);
-    setTestResult("");
-    onServerResponse("pending");
-    onServerDebug(null);
-    onForegroundTestStart();
-    try {
-      const result = await sendTestPush({ data: { yardId } });
-      if ("error" in result) {
-        onServerDebug(result.debug);
-        setTestResult(result.error);
-        onServerResponse(
-          result.debug.results[0]?.errorCode ??
-            result.debug.results[0]?.errorMessage ??
-            result.error,
-        );
-        toast.error(result.error);
-      } else {
-        onServerDebug(result.debug);
-        const message = `Sent to ${result.sent} device(s)`;
-        setTestResult(message);
-        onServerResponse(
-          result.debug.results[0]?.messageId ??
-            result.debug.results[0]?.errorCode ??
-            "none",
-        );
-        toast.success(message);
-      }
-    } catch (error) {
-      const message =
-        error instanceof Error
-          ? error.message
-          : "Could not send the test push notification.";
-      setTestResult(message);
-      onServerResponse(message);
-      toast.error(message);
-    } finally {
-      setTestBusy(false);
-    }
-  }
-
   if (permission === "granted") {
     return (
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="inline-flex h-10 items-center gap-2 rounded-lg border bg-card px-3 text-sm font-semibold text-muted-foreground">
-          <Bell className="h-4 w-4" />
-          Alerts Active
-        </span>
-        <button
-          type="button"
-          onClick={() => void sendTestPushNotification()}
-          disabled={testBusy}
-          className="h-10 rounded-lg border bg-card px-3 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-60"
-        >
-          {testBusy ? "Sending…" : "Test Push Notification"}
-        </button>
-        {testResult && (
-          <span
-            role="status"
-            className="text-xs font-medium text-muted-foreground"
-          >
-            {testResult}
-          </span>
-        )}
-        <span
-          role="status"
-          className="basis-full text-xs font-medium text-muted-foreground"
-        >
-          SW:{" "}
-          {debugStatus?.serviceWorkerState === "active" ? "active" : "missing"}{" "}
-          | Permission:{" "}
-          {permission} | Token: {debugStatus?.tokenPrefix ?? "missing"}
-          {" | "}Server: {serverResponse || "none"} | Foreground test:{" "}
-          {foregroundTestReceived ? "received" : "not received"}
-        </span>
-      </div>
+      <span className="inline-flex h-10 items-center gap-2 rounded-lg border bg-card px-3 text-sm font-semibold text-muted-foreground">
+        <Bell className="h-4 w-4" />
+        Alerts Active
+      </span>
     );
   }
 
@@ -262,12 +153,6 @@ export function PortalShell({
   yardSlug,
   yardId,
 }: PortalShellProps) {
-  const [debugStatus, setDebugStatus] =
-    useState<PushNotificationStatus | null>(null);
-  const [serverResponse, setServerResponse] = useState("");
-  const [serverDebug, setServerDebug] = useState<FcmDebug | null>(null);
-  const [foregroundTestReceived, setForegroundTestReceived] = useState(false);
-
   useEffect(() => {
     let unsubscribe = () => {};
 
@@ -275,13 +160,7 @@ export function PortalShell({
       .then(() => getPushMessaging())
       .then((messaging) => {
         unsubscribe = onMessage(messaging, (payload) => {
-          console.log("[FCM Client]", { foregroundMessage: payload });
           const data = payload.data ?? {};
-          if (
-            payload.notification?.title === "VroomLink test push" ||
-            data.title === "VroomLink test push"
-          )
-            setForegroundTestReceived(true);
           const title =
             payload.notification?.title || data.title || "VroomLink";
           const body =
@@ -301,9 +180,10 @@ export function PortalShell({
               });
             })
             .catch((error) => {
-              console.log("[FCM Client]", {
-                showNotificationError: error,
-              });
+              console.error(
+                "Could not show foreground push notification.",
+                error,
+              );
             });
         });
       })
@@ -337,28 +217,7 @@ export function PortalShell({
             <p className="mt-1 text-sm text-muted-foreground">{description}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {yardId && (
-              <PushAlertsButton
-                yardId={yardId}
-                debugStatus={debugStatus}
-                onDebugStatus={setDebugStatus}
-                serverResponse={serverResponse}
-                onServerResponse={setServerResponse}
-                onServerDebug={setServerDebug}
-                foregroundTestReceived={foregroundTestReceived}
-                onForegroundTestStart={() => setForegroundTestReceived(false)}
-              />
-            )}
-            {serverDebug && (
-              <details className="basis-full text-xs text-muted-foreground">
-                <summary className="cursor-pointer font-medium">
-                  FCM server debug
-                </summary>
-                <pre className="mt-2 overflow-x-auto rounded-lg border bg-card p-3">
-                  {JSON.stringify(serverDebug, null, 2)}
-                </pre>
-              </details>
-            )}
+            {yardId && <PushAlertsButton yardId={yardId} />}
             <span className="rounded-full border bg-card px-3 py-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
               Role workspace
             </span>
