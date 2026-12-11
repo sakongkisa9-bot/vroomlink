@@ -14,6 +14,13 @@ export function isMpesaSimulationEnabled() {
   );
 }
 
+export function getMpesaTestAmount() {
+  const value = process.env["MPESA_TEST_AMOUNT"];
+  if (!value || !/^\d+$/.test(value)) return null;
+  const amount = Number(value);
+  return Number.isSafeInteger(amount) && amount > 0 ? amount : null;
+}
+
 type CheckoutDetails = {
   attemptId: string;
   dealerId: string;
@@ -51,6 +58,7 @@ export async function startBillingCheckoutForUser(
         plan_tier: PlanTier;
         subscription_status: string;
         period_end: string | null;
+        current_period_end: string | null;
         setup_fee_paid: boolean;
         setup_deposit_paid_kes: number;
         plan_locked_until: string | null;
@@ -59,6 +67,7 @@ export async function startBillingCheckoutForUser(
       select d.id as dealer_id, d.showroom_name, d.slug, w.email, d.plan_tier,
         d.subscription_status,
         coalesce(d.current_period_end, d.subscription_expires_at)::text as period_end,
+        d.current_period_end::text,
         d.setup_fee_paid, d.setup_deposit_paid_kes, d.plan_locked_until::text
       from workers w join dealers d on d.id = w.dealer_id
       where w.auth_user_id = ${user.userId} and w.is_active
@@ -75,6 +84,16 @@ export async function startBillingCheckoutForUser(
       new Date(owner.period_end) <= now;
     const tierChange =
       tierOrder.indexOf(input.planTier) - tierOrder.indexOf(owner.plan_tier);
+    if (
+      tierChange === 0 &&
+      owner.subscription_status === "active" &&
+      owner.current_period_end &&
+      new Date(owner.current_period_end) > now
+    ) {
+      throw new Error(
+        `Your current subscription is active until ${new Date(owner.current_period_end).toLocaleDateString()}. Renewal opens when your current period ends.`,
+      );
+    }
     if (tierChange < 0 && !isLocked) {
       throw new Error(
         "Downgrades take effect at the end of the billing period. Use Schedule downgrade instead.",
@@ -174,6 +193,7 @@ export async function initializeBillingPayment(
         process.env["MPESA_ENVIRONMENT"] === "sandbox"
           ? "https://sandbox.safaricom.co.ke"
           : "https://api.safaricom.co.ke";
+      const mpesaAmountKsh = getMpesaTestAmount() ?? checkout.amountKsh;
       const tokenResponse = await fetch(
         `${base}/oauth/v1/generate?grant_type=client_credentials`,
         {
@@ -205,7 +225,7 @@ export async function initializeBillingPayment(
           Password: password,
           Timestamp: timestamp,
           TransactionType: "CustomerPayBillOnline",
-          Amount: checkout.amountKsh,
+          Amount: mpesaAmountKsh,
           PartyA: normalizeMpesaPhone(checkout.phone),
           PartyB: shortcode,
           PhoneNumber: normalizeMpesaPhone(checkout.phone),
@@ -235,7 +255,7 @@ export async function initializeBillingPayment(
       return {
         provider,
         checkoutRequestId: result.CheckoutRequestID,
-        amountKsh: checkout.amountKsh,
+        amountKsh: mpesaAmountKsh,
         setupFeeTotalKes: checkout.setupFeeTotal,
         depositPaidKes: checkout.depositPaid,
         remainingSetupKes: checkout.setupFee,
@@ -371,7 +391,15 @@ export async function completeBillingAttempt(input: {
     if (attempt.status !== "pending")
       throw new Error("Billing payment attempt is not pending.");
     const amountKsh = Number(attempt.amount_kes);
-    if (input.amountKsh !== undefined && amountKsh !== input.amountKsh)
+    const mpesaTestAmount = getMpesaTestAmount();
+    if (
+      input.amountKsh !== undefined &&
+      amountKsh !== input.amountKsh &&
+      !(
+        input.provider === "mpesa" &&
+        input.amountKsh === mpesaTestAmount
+      )
+    )
       throw new Error("Payment amount does not match the billing checkout.");
 
     const [claimed] = await transaction<{ id: string }[]>`

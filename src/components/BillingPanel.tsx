@@ -328,6 +328,12 @@ export function BillingPanel({
   const currentPlan = BILLING_PLANS.find(
     (plan) => plan.tier === dashboard.plan_tier,
   );
+  const activePeriodEnd =
+    dashboard.subscription_status === "active" &&
+    dashboard.current_period_end &&
+    new Date(dashboard.current_period_end).getTime() > Date.now()
+      ? dashboard.current_period_end
+      : null;
   const selectedPlan = BILLING_PLANS.find((plan) => plan.tier === selectedTier);
   const checkoutBreakdown = selectedTier
     ? calculateCheckoutBreakdown(
@@ -351,6 +357,7 @@ export function BillingPanel({
           </p>
           <BillingPlans
             currentTier={dashboard.plan_tier}
+            activePeriodEnd={activePeriodEnd}
             onSelect={(tier) => {
               setMethod("mpesa");
               setSelectedTier(tier);
@@ -456,6 +463,7 @@ export function BillingPanel({
             </div>
             <BillingPlans
               currentTier={dashboard.plan_tier}
+              activePeriodEnd={activePeriodEnd}
               onSelect={(tier) => void chooseTier(tier)}
             />
           </section>

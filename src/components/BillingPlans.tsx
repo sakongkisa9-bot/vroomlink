@@ -4,10 +4,19 @@ import { BILLING_PLANS, type PlanTier } from "@/lib/billing-plans";
 export function BillingPlans({
   currentTier,
   onSelect,
+  activePeriodEnd,
 }: {
   currentTier?: PlanTier;
   onSelect?: (tier: PlanTier) => void;
+  activePeriodEnd?: string | null;
 }) {
+  const activeUntil = activePeriodEnd
+    ? new Intl.DateTimeFormat("en-KE", {
+        dateStyle: "medium",
+        timeZone: "Africa/Nairobi",
+      }).format(new Date(activePeriodEnd))
+    : null;
+
   return (
     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
       {BILLING_PLANS.map((plan) => (
@@ -50,9 +59,14 @@ export function BillingPlans({
             <button
               type="button"
               onClick={() => onSelect(plan.tier)}
-              className={`mt-5 min-h-10 w-full px-3 text-sm font-bold ${plan.badge ? "bg-teal-700 text-white hover:bg-teal-800" : "border border-slate-300 text-slate-800 hover:bg-slate-50"}`}
+              disabled={Boolean(activeUntil && currentTier === plan.tier)}
+              className={`mt-5 min-h-10 w-full px-3 text-sm font-bold disabled:cursor-not-allowed disabled:opacity-60 ${plan.badge ? "bg-teal-700 text-white hover:bg-teal-800" : "border border-slate-300 text-slate-800 hover:bg-slate-50"}`}
             >
-              {currentTier === plan.tier ? "Renew this plan" : "Choose plan"}
+              {activeUntil && currentTier === plan.tier
+                ? `Active until ${activeUntil} — Renewal opens when your current period ends`
+                : currentTier === plan.tier
+                  ? "Renew this plan"
+                  : "Choose plan"}
             </button>
           )}
         </article>
