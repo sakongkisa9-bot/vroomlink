@@ -1,11 +1,18 @@
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import type { CSSProperties } from "react";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  memo,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useState,
+  type FormEvent,
+} from "react";
 import { z } from "zod";
 import { ArrowLeft, Copy, MessageCircle, Search } from "lucide-react";
 import { toast } from "sonner";
-import { authClient } from "@/integrations/auth-client";
 import { SiteHeader } from "@/components/SiteHeader";
 import { YardLogo } from "@/components/YardLogo";
 import {
@@ -15,7 +22,6 @@ import {
   recordPublicBrokerReferralActivity,
   submitCustomerDepositProof,
 } from "@/lib/catalog.functions";
-import { resolveAuthenticatedPortalAccess } from "@/lib/railway-admin.functions";
 import type { PublicVehicle, PublicYard } from "@/lib/catalog.types";
 import { formatKsh, formatKenyaWhatsAppNumber } from "@/lib/format";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -72,45 +78,26 @@ export const Route = createFileRoute("/y/$slug/")({
   component: PublicYardShowroom,
 });
 
-function portalRole(role: "OWNER" | "YARD_MANAGER" | "SALESPERSON" | "BROKER") {
-  return {
-    OWNER: "owner",
-    YARD_MANAGER: "manager",
-    SALESPERSON: "sales",
-    BROKER: "broker",
-  }[role];
-}
-
-function portalRoleLabel(
-  role: "OWNER" | "YARD_MANAGER" | "SALESPERSON" | "BROKER",
-) {
-  return {
-    OWNER: "Owner",
-    YARD_MANAGER: "Manager",
-    SALESPERSON: "Salesperson",
-    BROKER: "Broker",
-  }[role];
-}
-
 function PublicYardShowroom() {
   const { slug } = Route.useParams();
   const { yard, vehicles } = Route.useLoaderData();
   const search = Route.useSearch();
-  const navigate = Route.useNavigate();
-  const { data: session } = authClient.useSession();
-  const resolveAccess = useServerFn(resolveAuthenticatedPortalAccess);
   const loadBrokerPhone = useServerFn(getPublicBrokerPhone);
   const recordReferralActivity = useServerFn(
     recordPublicBrokerReferralActivity,
   );
-  const [staffContext, setStaffContext] = useState<{
-    role?: "OWNER" | "YARD_MANAGER" | "SALESPERSON" | "BROKER" | undefined;
-    canReturnToDashboard: boolean;
-  } | null>(null);
   const [selected, setSelected] = useState<PublicVehicle | null>(null);
   const [persistedReferral, setPersistedReferral] = useState<string>();
   const [brokerPhone, setBrokerPhone] = useState<string | null>(null);
   const [brokerPhoneLoading, setBrokerPhoneLoading] = useState(false);
+  const [query, setQuery] = useState(search.q ?? "");
+  const [minPrice, setMinPrice] = useState(search.min?.toString() ?? "");
+  const [maxPrice, setMaxPrice] = useState(search.max?.toString() ?? "");
+  const [makeFilter, setMakeFilter] = useState(search.make ?? "All");
+  const [locationFilter, setLocationFilter] = useState(search.loc);
+  const deferredQuery = useDeferredValue(query);
+  const deferredMinPrice = useDeferredValue(minPrice);
+  const deferredMaxPrice = useDeferredValue(maxPrice);
   const referral = search.ref ?? persistedReferral;
 
   useEffect(() => {
@@ -162,40 +149,12 @@ function PublicYardShowroom() {
   }, [recordReferralActivity, referral, slug]);
 
   useEffect(() => {
-    if (!session) {
-      setStaffContext(null);
-      return;
-    }
-    void resolveAccess()
-      .then((access) => {
-        const linkedYard = access.yards.find((item) => item.slug === slug);
-        const staffYard = linkedYard ?? access.yards[0];
-        setStaffContext(
-          staffYard || access.isDeveloper
-            ? {
-                role: staffYard?.role,
-                canReturnToDashboard: Boolean(linkedYard),
-              }
-            : null,
-        );
-      })
-      .catch((error: unknown) => {
-        console.error("Could not resolve showroom portal access", error);
-        toast.error(
-          error instanceof Error
-            ? error.message
-            : "Could not check your showroom access.",
-        );
-        setStaffContext(null);
-      });
-  }, [resolveAccess, session, slug]);
-
-  const setSearch = (patch: Partial<z.infer<typeof searchSchema>>) => {
-    void navigate({
-      search: (current) => ({ ...current, ...patch }),
-      replace: true,
-    });
-  };
+    setQuery(search.q ?? "");
+    setMinPrice(search.min?.toString() ?? "");
+    setMaxPrice(search.max?.toString() ?? "");
+    setMakeFilter(search.make ?? "All");
+    setLocationFilter(search.loc);
+  }, [search.q, search.min, search.max, search.make, search.loc]);
 
   const makes = useMemo(
     () => [
@@ -205,24 +164,41 @@ function PublicYardShowroom() {
     [vehicles],
   );
   const results = useMemo(() => {
-    const query = search.q?.trim().toLowerCase();
+    const normalizedQuery = deferredQuery.trim().toLowerCase();
+    const minimumValue = Number(deferredMinPrice);
+    const maximumValue = Number(deferredMaxPrice);
+    const minimum =
+      deferredMinPrice !== "" && Number.isFinite(minimumValue)
+        ? minimumValue
+        : undefined;
+    const maximum =
+      deferredMaxPrice !== "" && Number.isFinite(maximumValue)
+        ? maximumValue
+        : undefined;
     return vehicles.filter((vehicle) => {
-      if (query) {
+      if (normalizedQuery) {
         const haystack =
           `${vehicle.year} ${vehicle.make} ${vehicle.model}`.toLowerCase();
-        if (!haystack.includes(query)) return false;
+        if (!haystack.includes(normalizedQuery)) return false;
       }
-      if (search.make && search.make !== "All" && vehicle.make !== search.make)
-        return false;
-      if (search.min !== undefined && vehicle.price_ksh < search.min)
-        return false;
-      if (search.max !== undefined && vehicle.price_ksh > search.max)
-        return false;
-      if (search.loc === "yard" && !vehicle.is_available) return false;
-      if (search.loc === "transit" && vehicle.is_available) return false;
+      if (makeFilter !== "All" && vehicle.make !== makeFilter) return false;
+      if (minimum !== undefined && vehicle.price_ksh < minimum) return false;
+      if (maximum !== undefined && vehicle.price_ksh > maximum) return false;
+      if (locationFilter === "yard" && !vehicle.is_available) return false;
+      if (locationFilter === "transit" && vehicle.is_available) return false;
       return true;
     });
-  }, [search, vehicles]);
+  }, [
+    deferredMaxPrice,
+    deferredMinPrice,
+    deferredQuery,
+    locationFilter,
+    makeFilter,
+    vehicles,
+  ]);
+  const selectVehicle = useCallback((vehicle: PublicVehicle) => {
+    setSelected(vehicle);
+  }, []);
 
   if (!yard) return null;
 
@@ -245,19 +221,6 @@ function PublicYardShowroom() {
             : undefined
         }
       />
-      {staffContext?.role && staffContext.canReturnToDashboard && (
-        <div className="border-b border-teal-300/10 bg-[#10201d] px-4 py-2 text-center text-xs text-teal-100">
-          Viewing Public Showroom as {portalRoleLabel(staffContext.role)} ·{" "}
-          <Link
-            to="/y/$slug/$role"
-            params={{ slug, role: portalRole(staffContext.role) }}
-            className="font-semibold text-teal-300 underline underline-offset-2"
-          >
-            ← Return to Dashboard
-          </Link>
-        </div>
-      )}
-
       <header className="border-b border-white/10 bg-[#091113]/95">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-5 sm:px-8">
           <div className="flex items-center gap-3">
@@ -286,10 +249,8 @@ function PublicYardShowroom() {
             <label className="relative block">
               <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
               <input
-                value={search.q ?? ""}
-                onChange={(event) =>
-                  setSearch({ q: event.target.value || undefined })
-                }
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
                 placeholder="Search make, model, or year"
                 className="h-11 w-full border border-white/10 bg-white/[0.05] pl-9 pr-3 text-sm text-white outline-none placeholder:text-slate-500 focus:border-teal-400"
               />
@@ -297,27 +258,15 @@ function PublicYardShowroom() {
             <div className="flex gap-2">
               <input
                 type="number"
-                value={search.min ?? ""}
-                onChange={(event) =>
-                  setSearch({
-                    min: event.target.value
-                      ? Number(event.target.value)
-                      : undefined,
-                  })
-                }
+                value={minPrice}
+                onChange={(event) => setMinPrice(event.target.value)}
                 placeholder="Min KSh"
                 className="h-11 w-28 border border-white/10 bg-white/[0.05] px-3 text-sm outline-none"
               />
               <input
                 type="number"
-                value={search.max ?? ""}
-                onChange={(event) =>
-                  setSearch({
-                    max: event.target.value
-                      ? Number(event.target.value)
-                      : undefined,
-                  })
-                }
+                value={maxPrice}
+                onChange={(event) => setMaxPrice(event.target.value)}
                 placeholder="Max KSh"
                 className="h-11 w-28 border border-white/10 bg-white/[0.05] px-3 text-sm outline-none"
               />
@@ -328,10 +277,8 @@ function PublicYardShowroom() {
               <button
                 key={make}
                 type="button"
-                onClick={() =>
-                  setSearch({ make: make === "All" ? undefined : make })
-                }
-                className={`shrink-0 px-3 py-2 text-sm font-semibold ${search.make === make || (!search.make && make === "All") ? "bg-teal-300 text-[#092d32]" : "border border-white/10 text-slate-300 hover:border-teal-300/50"}`}
+                onClick={() => setMakeFilter(make)}
+                className={`shrink-0 px-3 py-2 text-sm font-semibold ${makeFilter === make ? "bg-teal-300 text-[#092d32]" : "border border-white/10 text-slate-300 hover:border-teal-300/50"}`}
               >
                 {make}
               </button>
@@ -343,9 +290,9 @@ function PublicYardShowroom() {
                 key={value ?? "all"}
                 type="button"
                 onClick={() =>
-                  setSearch({ loc: value as "yard" | "transit" | undefined })
+                  setLocationFilter(value as "yard" | "transit" | undefined)
                 }
-                className={`px-3 py-2 text-xs font-bold ${search.loc === value ? "bg-white text-[#091113]" : "border border-white/10 text-slate-400"}`}
+                className={`px-3 py-2 text-xs font-bold ${locationFilter === value ? "bg-white text-[#091113]" : "border border-white/10 text-slate-400"}`}
               >
                 {value === "yard"
                   ? "In Yard Now"
@@ -369,38 +316,11 @@ function PublicYardShowroom() {
         ) : (
           <div className="mt-5 grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
             {results.map((vehicle) => (
-              <button
+              <ShowroomVehicleCard
                 key={vehicle.id}
-                type="button"
-                onClick={() => setSelected(vehicle)}
-                className="group overflow-hidden text-left border border-teal-300/10 bg-[#10201d] shadow-[0_18px_50px_rgba(0,0,0,0.22)] transition hover:-translate-y-1 hover:border-teal-300/35 hover:shadow-[0_18px_50px_rgba(20,184,166,0.12)]"
-              >
-                <div className="relative aspect-[16/10] overflow-hidden bg-slate-900">
-                  <img
-                    src={vehicle.images[0] || "/cars/prado.jpg"}
-                    alt={`${vehicle.year} ${vehicle.make} ${vehicle.model}`}
-                    className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
-                  />
-                  <StatusBadge
-                    status={vehicle.status}
-                    available={vehicle.is_available}
-                    className="absolute left-3 top-3"
-                  />
-                </div>
-                <div className="p-4">
-                  <p className="text-lg font-bold">
-                    {vehicle.year} {vehicle.make} {vehicle.model}
-                  </p>
-                  <p className="mt-1 text-xs text-slate-400">
-                    {vehicle.mileage_km.toLocaleString()} km ·{" "}
-                    {vehicle.transmission} · {vehicle.fuel}
-                    {vehicle.color ? ` · ${vehicle.color}` : ""}
-                  </p>
-                  <p className="mt-4 text-xl font-bold text-teal-300">
-                    {formatKsh(vehicle.price_ksh)}
-                  </p>
-                </div>
-              </button>
+                vehicle={vehicle}
+                onSelect={selectVehicle}
+              />
             ))}
           </div>
         )}
@@ -419,6 +339,48 @@ function PublicYardShowroom() {
     </div>
   );
 }
+
+const ShowroomVehicleCard = memo(function ShowroomVehicleCard({
+  vehicle,
+  onSelect,
+}: {
+  vehicle: PublicVehicle;
+  onSelect: (vehicle: PublicVehicle) => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={() => onSelect(vehicle)}
+      className="group overflow-hidden text-left border border-teal-300/10 bg-[#10201d] shadow-[0_18px_50px_rgba(0,0,0,0.22)] transition hover:-translate-y-1 hover:border-teal-300/35 hover:shadow-[0_18px_50px_rgba(20,184,166,0.12)]"
+    >
+      <div className="relative aspect-[16/10] overflow-hidden bg-slate-900">
+        <img
+          src={vehicle.images[0] || "/cars/prado.jpg"}
+          alt={`${vehicle.year} ${vehicle.make} ${vehicle.model}`}
+          className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
+        />
+        <StatusBadge
+          status={vehicle.status}
+          available={vehicle.is_available}
+          className="absolute left-3 top-3"
+        />
+      </div>
+      <div className="p-4">
+        <p className="text-lg font-bold">
+          {vehicle.year} {vehicle.make} {vehicle.model}
+        </p>
+        <p className="mt-1 text-xs text-slate-400">
+          {vehicle.mileage_km.toLocaleString()} km · {vehicle.transmission} ·{" "}
+          {vehicle.fuel}
+          {vehicle.color ? ` · ${vehicle.color}` : ""}
+        </p>
+        <p className="mt-4 text-xl font-bold text-teal-300">
+          {formatKsh(vehicle.price_ksh)}
+        </p>
+      </div>
+    </button>
+  );
+});
 
 function ShowroomVehicleDialog({
   vehicle,
