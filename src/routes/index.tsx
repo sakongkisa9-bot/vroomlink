@@ -26,6 +26,7 @@ import {
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { authClient } from "@/integrations/auth-client";
 import { BillingPlans } from "@/components/BillingPlans";
+import { InstallAppButton } from "@/components/InstallAppButton";
 import {
   changeTemporaryPassword,
   resolveAuthenticatedPortalAccess,
@@ -417,6 +418,7 @@ function VroomLinkLanding() {
             </a>
           </div>
           <div className="flex items-center gap-2 sm:gap-3">
+            <InstallAppButton />
             {session && (isDeveloper || availableYards.length > 0) && (
               <button
                 type="button"

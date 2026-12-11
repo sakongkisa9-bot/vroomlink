@@ -1,107 +1,52 @@
-import { useEffect, useState } from "react";
+import { useState, type MouseEvent } from "react";
 import { Download } from "lucide-react";
+import { toast } from "sonner";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-
-type BeforeInstallPromptEvent = Event & {
-  prompt: () => Promise<void>;
-  userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
-};
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import { usePwaInstall } from "@/hooks/use-pwa-install";
 
 export function InstallAppButton() {
-  const [installPrompt, setInstallPrompt] =
-    useState<BeforeInstallPromptEvent | null>(null);
-  const [isInstalled, setIsInstalled] = useState(false);
+  const { deferredPrompt, isInstalled, promptInstall } = usePwaInstall();
   const [instructionsOpen, setInstructionsOpen] = useState(false);
-  const [isIos, setIsIos] = useState(false);
 
-  useEffect(() => {
-    const standaloneQuery = window.matchMedia("(display-mode: standalone)");
-    const checkInstalled = () => {
-      const navigatorWithStandalone = navigator as Navigator & {
-        standalone?: boolean;
-      };
-      setIsInstalled(
-        standaloneQuery.matches || navigatorWithStandalone.standalone === true,
-      );
-    };
-    const handleBeforeInstallPrompt = (event: Event) => {
-      event.preventDefault();
-      setInstallPrompt(event as BeforeInstallPromptEvent);
-    };
-    const handleAppInstalled = () => {
-      setIsInstalled(true);
-      setInstallPrompt(null);
-    };
-
-    checkInstalled();
-    window.addEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
-    window.addEventListener("appinstalled", handleAppInstalled);
-    standaloneQuery.addEventListener("change", checkInstalled);
-
-    return () => {
-      window.removeEventListener(
-        "beforeinstallprompt",
-        handleBeforeInstallPrompt,
-      );
-      window.removeEventListener("appinstalled", handleAppInstalled);
-      standaloneQuery.removeEventListener("change", checkInstalled);
-    };
-  }, []);
-
-  const handleInstall = async () => {
-    if (!installPrompt) {
-      setIsIos(
-        /iPad|iPhone|iPod/.test(navigator.userAgent) ||
-          (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1),
-      );
+  const handleInstall = async (event: MouseEvent<HTMLButtonElement>) => {
+    if (!deferredPrompt) {
       setInstructionsOpen(true);
       return;
     }
 
-    const prompt = installPrompt;
-    setInstallPrompt(null);
+    event.preventDefault();
     try {
-      await prompt.prompt();
-      const { outcome } = await prompt.userChoice;
-      if (outcome === "accepted") setIsInstalled(true);
+      await promptInstall();
     } catch (error) {
       console.error("Could not prompt to install VroomLink", error);
-      setInstructionsOpen(true);
+      toast.error("Could not open the VroomLink installation prompt.");
     }
   };
 
   return (
-    <>
+    <Popover open={instructionsOpen} onOpenChange={setInstructionsOpen}>
       {!isInstalled && (
-        <button
-          type="button"
-          onClick={handleInstall}
-          className="inline-flex h-10 shrink-0 items-center gap-2 rounded-full border bg-card px-3 text-sm font-semibold shadow-sm outline-none transition hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring sm:px-4"
-          aria-label="Install VroomLink"
-          title="Install VroomLink"
-        >
-          <Download className="h-4 w-4" />
-          <span className="hidden sm:inline">Install</span>
-        </button>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            onClick={handleInstall}
+            className="inline-flex h-10 shrink-0 items-center gap-2 rounded-full border bg-card px-3 text-sm font-semibold shadow-sm outline-none transition hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring sm:px-4"
+            aria-label="Install VroomLink"
+            title="Install VroomLink"
+          >
+            <Download className="h-4 w-4" />
+            <span>Install App</span>
+          </button>
+        </PopoverTrigger>
       )}
-      <Dialog open={instructionsOpen} onOpenChange={setInstructionsOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Install VroomLink</DialogTitle>
-            <DialogDescription>
-              {isIos
-                ? "Tap the Share button in your browser, then choose Add to Home Screen."
-                : "Open your browser menu and choose Install app or Add to Home Screen."}
-            </DialogDescription>
-          </DialogHeader>
-        </DialogContent>
-      </Dialog>
-    </>
+      <PopoverContent align="end" className="max-w-xs text-sm">
+        On iPhone/iPad: tap the Share icon (↑) in Safari, then tap &apos;Add to
+        Home Screen&apos;
+      </PopoverContent>
+    </Popover>
   );
 }

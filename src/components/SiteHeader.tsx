@@ -161,7 +161,7 @@ export function SiteHeader({
           </label>
         )}
         <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-4">
-          {!whiteLabel && <InstallAppButton />}
+          <InstallAppButton />
           {workspace?.kind === "developer" && (
             <Link
               to="/developer"

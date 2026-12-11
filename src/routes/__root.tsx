@@ -19,6 +19,7 @@ import {
 } from "../lib/catalog.functions";
 import { MaintenanceScreen } from "../components/MaintenanceScreen";
 import { PortalAccessGate } from "../components/PortalAccessGate";
+import { PwaInstallProvider } from "../hooks/use-pwa-install";
 import { Toaster } from "../components/ui/sonner";
 
 function NotFoundComponent() {
@@ -144,7 +145,7 @@ function RootShell({ children }: { children: ReactNode }) {
         <HeadContent />
       </head>
       <body>
-        {children}
+        <PwaInstallProvider>{children}</PwaInstallProvider>
         <Scripts />
       </body>
     </html>
