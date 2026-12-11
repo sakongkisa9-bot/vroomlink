@@ -11,6 +11,11 @@ type PushNotificationConfig = {
   vapidKey: string;
 };
 
+export type PushNotificationStatus = {
+  serviceWorkerState: "installing" | "waiting" | "active" | "missing";
+  tokenPrefix: string;
+};
+
 function getPushNotificationConfig(): PushNotificationConfig {
   const apiKey = import.meta.env["VITE_FIREBASE_API_KEY"];
   const projectId = import.meta.env["VITE_FIREBASE_PROJECT_ID"];
@@ -24,12 +29,25 @@ function getPushNotificationConfig(): PushNotificationConfig {
   return { apiKey, projectId, messagingSenderId, appId, vapidKey };
 }
 
-async function getPushToken(config: PushNotificationConfig): Promise<string> {
+async function getPushToken(
+  config: PushNotificationConfig,
+): Promise<PushNotificationStatus & { token: string }> {
   if (!(await isSupported()))
     throw new Error("Push alerts are not supported by this browser.");
 
   const serviceWorkerRegistration =
     await navigator.serviceWorker.register("/firebase-messaging-sw.js");
+  const serviceWorkerState = serviceWorkerRegistration.installing
+    ? "installing"
+    : serviceWorkerRegistration.waiting
+      ? "waiting"
+      : serviceWorkerRegistration.active
+        ? "active"
+        : "missing";
+  console.log("[FCM Client]", {
+    serviceWorkerState,
+    permission: window.Notification.permission,
+  });
 
   const app =
     getApps()[0] ??
@@ -45,7 +63,14 @@ async function getPushToken(config: PushNotificationConfig): Promise<string> {
   });
   if (!token) throw new Error("Could not create a push notification token.");
 
-  return token;
+  console.log("[FCM Client]", {
+    getTokenPrefix: token.slice(0, 10),
+  });
+  return {
+    token,
+    serviceWorkerState,
+    tokenPrefix: token.slice(0, 10),
+  };
 }
 
 export function getPushMessaging() {
@@ -74,27 +99,37 @@ function assertPushNotificationsSupported() {
 export async function syncPushNotifications(
   yardId: string,
   saveToken: SavePushToken,
-): Promise<boolean> {
+): Promise<PushNotificationStatus | null> {
   assertPushNotificationsSupported();
-  if (window.Notification.permission !== "granted") return false;
+  console.log("[FCM Client]", {
+    permission: window.Notification.permission,
+  });
+  if (window.Notification.permission !== "granted") return null;
 
   const config = getPushNotificationConfig();
-  const token = await getPushToken(config);
-  await saveToken(yardId, token);
-  return true;
+  const status = await getPushToken(config);
+  await saveToken(yardId, status.token);
+  return {
+    serviceWorkerState: status.serviceWorkerState,
+    tokenPrefix: status.tokenPrefix,
+  };
 }
 
 export async function enablePushNotifications(
   yardId: string,
   saveToken: SavePushToken,
-): Promise<boolean> {
+): Promise<PushNotificationStatus> {
   assertPushNotificationsSupported();
   const permission = await window.Notification.requestPermission();
+  console.log("[FCM Client]", { permission });
   if (permission !== "granted")
     throw new Error("Notification permission was not granted.");
 
   const config = getPushNotificationConfig();
-  const token = await getPushToken(config);
-  await saveToken(yardId, token);
-  return true;
+  const status = await getPushToken(config);
+  await saveToken(yardId, status.token);
+  return {
+    serviceWorkerState: status.serviceWorkerState,
+    tokenPrefix: status.tokenPrefix,
+  };
 }

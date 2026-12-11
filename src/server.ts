@@ -40,11 +40,14 @@ importScripts(
 
 firebase.initializeApp(firebaseConfig);
 firebase.messaging().onBackgroundMessage((payload) => {
+  console.log("[FCM SW] Background message received", payload);
   const data = payload.data || {};
-  return self.registration.showNotification(data.title || "VroomLink", {
+  const title = data.title || "VroomLink";
+  return self.registration.showNotification(title, {
     body: data.body || "",
     icon: "/icon-192.png",
     badge: "/icon-192.png",
+    requireInteraction: true,
     data: { url: data.url || "/" },
   });
 });

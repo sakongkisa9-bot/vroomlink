@@ -12,6 +12,21 @@ type PushResult = {
   sent: number;
   skipped: boolean;
   error?: string;
+  debug: FcmDebug;
+};
+
+type FcmDebugResult = {
+  messageId?: string;
+  errorCode?: string;
+  errorMessage?: string;
+};
+
+type FcmDebug = {
+  projectId: string;
+  tokenCount: number;
+  successCount: number;
+  failureCount: number;
+  results: FcmDebugResult[];
 };
 
 export async function sendPushToTokens(
@@ -21,12 +36,29 @@ export async function sendPushToTokens(
   const projectId = process.env["FIREBASE_PROJECT_ID"];
   const clientEmail = process.env["FIREBASE_CLIENT_EMAIL"];
   const privateKey = process.env["FIREBASE_PRIVATE_KEY"]?.replace(/\\n/g, "\n");
+  console.log("[FCM Debug] Starting send", {
+    projectId,
+    tokenCount: tokens.length,
+    tokenPrefixes: tokens.map((token) => token.slice(0, 12)),
+  });
   if (!projectId || !clientEmail || !privateKey) {
     const error = new Error("Firebase push alerts are not configured.");
     console.error("[FCM Error]", error);
     throw error;
   }
-  if (tokens.length === 0) return { sent: 0, skipped: false };
+  if (tokens.length === 0) {
+    return {
+      sent: 0,
+      skipped: false,
+      debug: {
+        projectId: projectId ?? "",
+        tokenCount: 0,
+        successCount: 0,
+        failureCount: 0,
+        results: [],
+      },
+    };
+  }
 
   try {
     const { cert, getApps, initializeApp } = await import("firebase-admin/app");
@@ -51,6 +83,26 @@ export async function sendPushToTokens(
         fcmOptions: { link: payload.url },
       },
     });
+    const results = response.responses.map((item) =>
+      item.success
+        ? { messageId: item.messageId }
+        : {
+            errorCode: item.error?.code,
+            errorMessage: item.error?.message,
+          },
+    );
+    console.log("[FCM Debug] Response", {
+      successCount: response.successCount,
+      failureCount: response.failureCount,
+      results,
+    });
+    const debug = {
+      projectId,
+      tokenCount: tokens.length,
+      successCount: response.successCount,
+      failureCount: response.failureCount,
+      results,
+    };
     const failure = response.responses.find((item) => !item.success);
     if (failure?.error) {
       console.error(
@@ -61,9 +113,10 @@ export async function sendPushToTokens(
         sent: response.successCount,
         skipped: false,
         error: failure.error.message,
+        debug,
       };
     }
-    return { sent: response.successCount, skipped: false };
+    return { sent: response.successCount, skipped: false, debug };
   } catch (error) {
     console.error("[FCM Error]", error);
     throw error;
@@ -90,7 +143,17 @@ export async function sendPushToYardUsers(
     );
   } catch (error) {
     console.error("Could not load Firebase push tokens.", error);
-    return { sent: 0, skipped: false };
+    return {
+      sent: 0,
+      skipped: false,
+      debug: {
+        projectId: process.env["FIREBASE_PROJECT_ID"] ?? "",
+        tokenCount: 0,
+        successCount: 0,
+        failureCount: 0,
+        results: [],
+      },
+    };
   }
 
   try {
@@ -99,6 +162,21 @@ export async function sendPushToYardUsers(
       payload,
     );
   } catch {
-    return { sent: 0, skipped: false };
+    return {
+      sent: 0,
+      skipped: false,
+      debug: {
+        projectId: process.env["FIREBASE_PROJECT_ID"] ?? "",
+        tokenCount: tokenRows.length,
+        successCount: 0,
+        failureCount: tokenRows.length,
+        results: [
+          {
+            errorCode: "send-failed",
+            errorMessage: "Could not send the Firebase push notification.",
+          },
+        ],
+      },
+    };
   }
 }

@@ -77,7 +77,19 @@ export const sendTestPushToCurrentUser = createServerFn({ method: "POST" })
         `,
     );
 
-    if (tokenRows.length === 0) return { sent: 0 };
+    const projectId = process.env["FIREBASE_PROJECT_ID"] ?? "";
+    if (tokenRows.length === 0) {
+      return {
+        sent: 0,
+        debug: {
+          projectId,
+          tokenCount: 0,
+          successCount: 0,
+          failureCount: 0,
+          results: [],
+        },
+      };
+    }
 
     try {
       const { sendPushToTokens } = await import("./push.server");
@@ -89,14 +101,31 @@ export const sendTestPushToCurrentUser = createServerFn({ method: "POST" })
           url: "/",
         },
       );
-      if (result.error) return { error: result.error };
-      return { sent: result.sent };
+      if (result.error) {
+        return { error: result.error, debug: result.debug };
+      }
+      return { sent: result.sent, debug: result.debug };
     } catch (error) {
       return {
         error:
           error instanceof Error
             ? error.message
             : "Could not send the test push notification.",
+        debug: {
+          projectId,
+          tokenCount: tokenRows.length,
+          successCount: 0,
+          failureCount: tokenRows.length,
+          results: [
+            {
+              errorCode: "send-failed",
+              errorMessage:
+                error instanceof Error
+                  ? error.message
+                  : "Could not send the test push notification.",
+            },
+          ],
+        },
       };
     }
   });
