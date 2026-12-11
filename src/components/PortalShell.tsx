@@ -1,10 +1,13 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { Bell } from "lucide-react";
 import { toast } from "sonner";
 import { SiteHeader } from "@/components/SiteHeader";
-import { enablePushNotifications } from "@/lib/push-notifications";
+import {
+  enablePushNotifications,
+  syncPushNotifications,
+} from "@/lib/push-notifications";
 import { savePushToken } from "@/lib/push.functions";
 
 type PortalShellProps = {
@@ -18,7 +21,53 @@ type PortalShellProps = {
 function PushAlertsButton({ yardId }: { yardId: string }) {
   const saveToken = useServerFn(savePushToken);
   const [busy, setBusy] = useState(false);
-  const [enabled, setEnabled] = useState(false);
+  const [permission, setPermission] = useState<
+    NotificationPermission | "unknown"
+  >("unknown");
+  const [showInstallPrompt, setShowInstallPrompt] = useState(false);
+
+  useEffect(() => {
+    if (
+      typeof window === "undefined" ||
+      !("Notification" in window)
+    )
+      return;
+
+    const currentPermission = window.Notification.permission;
+    setPermission(currentPermission);
+
+    if (currentPermission === "granted") {
+      void syncPushNotifications(yardId, async (targetYardId, token) => {
+        await saveToken({
+          data: { yardId: targetYardId, token },
+        });
+      }).catch((error) => {
+        console.error("Could not sync push notification token.", error);
+      });
+    }
+
+    const handleAppInstalled = () => {
+      if (window.Notification.permission === "default")
+        setShowInstallPrompt(true);
+    };
+
+    window.addEventListener("appinstalled", handleAppInstalled);
+
+    const standalone =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(display-mode: standalone)").matches;
+    const iosStandalone =
+      (navigator as Navigator & { standalone?: boolean }).standalone === true;
+    if (
+      currentPermission === "default" &&
+      (standalone || iosStandalone)
+    )
+      setShowInstallPrompt(true);
+
+    return () => {
+      window.removeEventListener("appinstalled", handleAppInstalled);
+    };
+  }, [saveToken, yardId]);
 
   async function enable() {
     setBusy(true);
@@ -28,9 +77,11 @@ function PushAlertsButton({ yardId }: { yardId: string }) {
           data: { yardId: targetYardId, token },
         });
       });
-      setEnabled(true);
+      setPermission("granted");
+      setShowInstallPrompt(false);
       toast.success("Push alerts enabled.");
     } catch (error) {
+      setPermission(window.Notification.permission);
       toast.error(
         error instanceof Error
           ? error.message
@@ -41,20 +92,47 @@ function PushAlertsButton({ yardId }: { yardId: string }) {
     }
   }
 
+  if (permission === "granted") {
+    return (
+      <span className="inline-flex h-10 items-center gap-2 rounded-lg border bg-card px-3 text-sm font-semibold text-muted-foreground">
+        <Bell className="h-4 w-4" />
+        Alerts Active
+      </span>
+    );
+  }
+
+  if (permission !== "default") return null;
+
   return (
-    <button
-      type="button"
-      onClick={() => void enable()}
-      disabled={busy || enabled}
-      className="inline-flex h-10 items-center gap-2 rounded-lg border bg-card px-4 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-60"
-    >
-      <Bell className="h-4 w-4" />
-      {enabled
-        ? "Push Alerts Enabled"
-        : busy
-          ? "Enabling…"
-          : "Enable Push Alerts"}
-    </button>
+    <>
+      <button
+        type="button"
+        onClick={() => void enable()}
+        disabled={busy}
+        className="inline-flex h-10 items-center gap-2 rounded-lg border bg-card px-4 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-60"
+      >
+        <Bell className="h-4 w-4" />
+        {busy ? "Enabling…" : "Enable Push Alerts"}
+      </button>
+      {showInstallPrompt && (
+        <div
+          role="status"
+          className="fixed inset-x-4 bottom-4 z-50 mx-auto flex max-w-xl items-center justify-between gap-4 rounded-xl border bg-card p-4 shadow-lg"
+        >
+          <p className="text-sm font-medium">
+            App Installed! Tap to turn on instant deal, deposit &amp; OTP alerts
+          </p>
+          <button
+            type="button"
+            onClick={() => void enable()}
+            disabled={busy}
+            className="shrink-0 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {busy ? "Enabling…" : "Turn On Alerts"}
+          </button>
+        </div>
+      )}
+    </>
   );
 }
 

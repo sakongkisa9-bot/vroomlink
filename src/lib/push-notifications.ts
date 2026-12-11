@@ -3,18 +3,15 @@ import { getMessaging, getToken, isSupported } from "firebase/messaging";
 
 type SavePushToken = (yardId: string, token: string) => Promise<void>;
 
-export async function enablePushNotifications(
-  yardId: string,
-  saveToken: SavePushToken,
-): Promise<boolean> {
-  if (
-    typeof window === "undefined" ||
-    typeof navigator === "undefined" ||
-    !("Notification" in window) ||
-    !("serviceWorker" in navigator)
-  )
-    throw new Error("Push alerts are not supported by this browser.");
+type PushNotificationConfig = {
+  apiKey: string;
+  projectId: string;
+  messagingSenderId: string;
+  appId: string;
+  vapidKey: string;
+};
 
+function getPushNotificationConfig(): PushNotificationConfig {
   const apiKey = import.meta.env["VITE_FIREBASE_API_KEY"];
   const projectId = import.meta.env["VITE_FIREBASE_PROJECT_ID"];
   const messagingSenderId =
@@ -24,18 +21,18 @@ export async function enablePushNotifications(
   if (!apiKey || !projectId || !messagingSenderId || !appId || !vapidKey)
     throw new Error("Firebase push alerts have not been configured yet.");
 
+  return { apiKey, projectId, messagingSenderId, appId, vapidKey };
+}
+
+async function getPushToken(config: PushNotificationConfig): Promise<string> {
   if (!(await isSupported()))
     throw new Error("Push alerts are not supported by this browser.");
 
-  const permission = await window.Notification.requestPermission();
-  if (permission !== "granted")
-    throw new Error("Notification permission was not granted.");
-
   const configParams = new URLSearchParams({
-    apiKey,
-    projectId,
-    messagingSenderId,
-    appId,
+    apiKey: config.apiKey,
+    projectId: config.projectId,
+    messagingSenderId: config.messagingSenderId,
+    appId: config.appId,
   });
   const serviceWorkerRegistration = await navigator.serviceWorker.register(
     `/firebase-messaging-sw.js?${configParams.toString()}`,
@@ -44,17 +41,54 @@ export async function enablePushNotifications(
   const app =
     getApps()[0] ??
     initializeApp({
-      apiKey,
-      projectId,
-      messagingSenderId,
-      appId,
+      apiKey: config.apiKey,
+      projectId: config.projectId,
+      messagingSenderId: config.messagingSenderId,
+      appId: config.appId,
     });
   const token = await getToken(getMessaging(app), {
-    vapidKey,
+    vapidKey: config.vapidKey,
     serviceWorkerRegistration,
   });
   if (!token) throw new Error("Could not create a push notification token.");
 
+  return token;
+}
+
+function assertPushNotificationsSupported() {
+  if (
+    typeof window === "undefined" ||
+    typeof navigator === "undefined" ||
+    !("Notification" in window) ||
+    !("serviceWorker" in navigator)
+  )
+    throw new Error("Push alerts are not supported by this browser.");
+}
+
+export async function syncPushNotifications(
+  yardId: string,
+  saveToken: SavePushToken,
+): Promise<boolean> {
+  assertPushNotificationsSupported();
+  if (window.Notification.permission !== "granted") return false;
+
+  const config = getPushNotificationConfig();
+  const token = await getPushToken(config);
+  await saveToken(yardId, token);
+  return true;
+}
+
+export async function enablePushNotifications(
+  yardId: string,
+  saveToken: SavePushToken,
+): Promise<boolean> {
+  assertPushNotificationsSupported();
+  const permission = await window.Notification.requestPermission();
+  if (permission !== "granted")
+    throw new Error("Notification permission was not granted.");
+
+  const config = getPushNotificationConfig();
+  const token = await getPushToken(config);
   await saveToken(yardId, token);
   return true;
 }
