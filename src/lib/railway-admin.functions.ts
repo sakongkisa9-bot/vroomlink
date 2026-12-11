@@ -292,7 +292,32 @@ const recordVehicleSaleSchema = z.object({
   salespersonWorkerId: uuid.nullable().default(null),
   allowPreOrder: z.boolean().default(false),
   finalSalePrice: money.positive(),
+  buyerId: uuid.nullable().default(null),
 });
+
+const buyerRegistrationSchema = z.object({
+  fullName: z.string().trim().min(2).max(160),
+  phone: z
+    .string()
+    .trim()
+    .min(7)
+    .max(24)
+    .regex(/^[+()\d\s-]+$/, "Enter a valid phone number."),
+  email: z
+    .string()
+    .trim()
+    .email()
+    .max(254)
+    .transform((value) => value.toLowerCase())
+    .optional(),
+  nationalIdOrPassport: z.string().trim().min(2).max(80),
+  kraPin: z.string().trim().max(30).optional(),
+  interestedVehicleId: uuid.nullable().default(null),
+  budgetKsh: money.positive().nullable().default(null),
+  paymentMethod: z.enum(["cash", "bank_finance", "installment"]),
+  notes: z.string().trim().max(1000).nullable().default(null),
+});
+const buyerActionSchema = z.object({ buyerId: uuid });
 
 const phoneField = z
   .string()
@@ -1671,6 +1696,7 @@ async function insertCompletedSale(
     salespersonWorkerId: string | null;
     finalSalePrice: number;
     allowPreOrder: boolean;
+    buyerId: string | null;
   },
 ) {
   const [target] = await transaction<{ is_available: boolean }[]>`
@@ -1725,6 +1751,22 @@ async function insertCompletedSale(
   `;
   if (!car) throw new Error("Could not mark the sold vehicle unavailable.");
 
+  if (input.buyerId) {
+    const [buyer] = await transaction<{ id: string }[]>`
+      update yard_buyers
+      set status = 'converted_to_sale',
+        converted_sale_id = ${sale.id}
+      where id = ${input.buyerId}
+        and yard_id = ${input.dealerId}
+        and status = 'approved'
+      returning id
+    `;
+    if (!buyer)
+      throw new Error(
+        "The selected buyer is not approved or does not belong to this yard.",
+      );
+  }
+
   return {
     saleId: sale.id,
     commissionAmountKsh: Number(sale.commission_amount),
@@ -1760,7 +1802,130 @@ export const recordCompletedVehicleSale = createServerFn({ method: "POST" })
         salespersonWorkerId: data.salespersonWorkerId,
         finalSalePrice: data.finalSalePrice,
         allowPreOrder: data.allowPreOrder,
+        buyerId: data.buyerId,
       });
+    });
+  });
+
+export const registerYardBuyer = createServerFn({ method: "POST" })
+  .middleware([requireRailwayAuth, requireRailwaySystemActiveMiddleware])
+  .inputValidator((input: z.input<typeof buyerRegistrationSchema>) =>
+    buyerRegistrationSchema.parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const actor = principal(context);
+    return withRailwayTransaction(actor, async (transaction) => {
+      const dealerId = await resolveCurrentDealerId(
+        transaction,
+        actor.userId,
+        undefined,
+        ["OWNER", "YARD_MANAGER"],
+      );
+      const worker = await assertDealerWorker(
+        transaction,
+        dealerId,
+        actor.userId,
+        ["OWNER", "YARD_MANAGER"],
+      );
+      const [buyer] = await transaction<{ id: string }[]>`
+        insert into yard_buyers (
+          yard_id, full_name, phone, email, national_id_or_passport, kra_pin,
+          interested_vehicle_id, budget_ksh, payment_method, status,
+          registered_by_source, assigned_staff_id, notes,
+          approved_by_user_id, approved_at
+        )
+        select ${dealerId}, ${data.fullName}, ${data.phone},
+          ${data.email ?? null}, ${data.nationalIdOrPassport},
+          ${data.kraPin ?? null}, ${data.interestedVehicleId},
+          ${data.budgetKsh}, ${data.paymentMethod}, 'approved', 'staff',
+          ${worker.id}, ${data.notes}, ${actor.userId}, now()
+        where ${data.interestedVehicleId}::uuid is null
+          or exists (
+            select 1
+            from cars c
+            join yard_stages s
+              on s.id = c.stage_id and s.yard_id = c.dealer_id
+            where c.id = ${data.interestedVehicleId}::uuid
+              and c.dealer_id = ${dealerId}
+              and c.is_published
+              and c.deleted_at is null
+              and s.is_available
+              and not exists (
+                select 1 from vehicle_sales vs where vs.car_id = c.id
+              )
+          )
+        returning id
+      `;
+      if (!buyer) throw new Error("Could not register the buyer.");
+      return { buyerId: buyer.id };
+    });
+  });
+
+export const approveYardBuyer = createServerFn({ method: "POST" })
+  .middleware([requireRailwayAuth, requireRailwaySystemActiveMiddleware])
+  .inputValidator((input: z.input<typeof buyerActionSchema>) =>
+    buyerActionSchema.parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const actor = principal(context);
+    return withRailwayTransaction(actor, async (transaction) => {
+      const dealerId = await resolveCurrentDealerId(
+        transaction,
+        actor.userId,
+        undefined,
+        ["OWNER", "YARD_MANAGER"],
+      );
+      const worker = await assertDealerWorker(
+        transaction,
+        dealerId,
+        actor.userId,
+        ["OWNER", "YARD_MANAGER"],
+      );
+      const [buyer] = await transaction<{ id: string }[]>`
+        update yard_buyers
+        set status = 'approved',
+          assigned_staff_id = ${worker.id},
+          approved_by_user_id = ${actor.userId},
+          approved_at = now()
+        where id = ${data.buyerId}
+          and yard_id = ${dealerId}
+          and status = 'pending_approval'
+        returning id
+      `;
+      if (!buyer)
+        throw new Error("Buyer not found or is no longer pending approval.");
+      return { buyerId: buyer.id };
+    });
+  });
+
+export const deleteYardBuyer = createServerFn({ method: "POST" })
+  .middleware([requireRailwayAuth, requireRailwaySystemActiveMiddleware])
+  .inputValidator((input: z.input<typeof buyerActionSchema>) =>
+    buyerActionSchema.parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const actor = principal(context);
+    return withRailwayTransaction(actor, async (transaction) => {
+      const dealerId = await resolveCurrentDealerId(
+        transaction,
+        actor.userId,
+        undefined,
+        ["OWNER", "YARD_MANAGER"],
+      );
+      await assertDealerWorker(transaction, dealerId, actor.userId, [
+        "OWNER",
+        "YARD_MANAGER",
+      ]);
+      const [buyer] = await transaction<{ id: string }[]>`
+        delete from yard_buyers
+        where id = ${data.buyerId}
+          and yard_id = ${dealerId}
+          and status = 'pending_approval'
+        returning id
+      `;
+      if (!buyer)
+        throw new Error("Buyer not found or is no longer pending approval.");
+      return { buyerId: buyer.id };
     });
   });
 export const getSalespersonDashboard = createServerFn({ method: "GET" })
@@ -2165,6 +2330,7 @@ export const reviewVehicleDeal = createServerFn({ method: "POST" })
         finalSalePrice,
         // Approving is the manager's explicit confirmation, including pre-order sales.
         allowPreOrder: true,
+        buyerId: null,
       });
       await transaction`
         update vehicle_deals
@@ -3238,6 +3404,40 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
     limit 100
     `;
 
+     const buyers = await transaction<
+       {
+         id: string;
+         full_name: string;
+         phone: string;
+         email: string | null;
+         national_id_or_passport: string;
+         kra_pin: string | null;
+         interested_vehicle_id: string | null;
+         budget_ksh: string | null;
+         payment_method: "cash" | "bank_finance" | "installment";
+         status:
+           | "pending_approval"
+           | "approved"
+           | "converted_to_sale";
+         registered_by_source: "self_qr" | "staff";
+         assigned_staff_id: string | null;
+         notes: string | null;
+         approved_by_user_id: string | null;
+         approved_at: string | null;
+         converted_sale_id: string | null;
+         created_at: string;
+       }[]
+     >`
+       select id, full_name, phone, email, national_id_or_passport, kra_pin,
+         interested_vehicle_id, budget_ksh::text, payment_method, status,
+         registered_by_source, assigned_staff_id, notes, approved_by_user_id,
+         approved_at::text, converted_sale_id, created_at::text
+       from yard_buyers
+       where yard_id = ${dealerId}
+       order by (status = 'pending_approval') desc, created_at desc
+       limit 200
+     `;
+
       const brokerLeads = await transaction<
         {
           id: string;
@@ -3338,6 +3538,7 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
         salespeople: [...salespeople],
         deals: [...deals],
         depositReservations: [...depositReservations],
+        buyers: [...buyers],
         brokerLeads: [...brokerLeads],
         staff: staff.map(({ auth_user_id, ...member }) => ({
           ...member,

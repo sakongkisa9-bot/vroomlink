@@ -28,15 +28,8 @@ async function getPushToken(config: PushNotificationConfig): Promise<string> {
   if (!(await isSupported()))
     throw new Error("Push alerts are not supported by this browser.");
 
-  const configParams = new URLSearchParams({
-    apiKey: config.apiKey,
-    projectId: config.projectId,
-    messagingSenderId: config.messagingSenderId,
-    appId: config.appId,
-  });
-  const serviceWorkerRegistration = await navigator.serviceWorker.register(
-    `/firebase-messaging-sw.js?${configParams.toString()}`,
-  );
+  const serviceWorkerRegistration =
+    await navigator.serviceWorker.register("/firebase-messaging-sw.js");
 
   const app =
     getApps()[0] ??
@@ -53,6 +46,19 @@ async function getPushToken(config: PushNotificationConfig): Promise<string> {
   if (!token) throw new Error("Could not create a push notification token.");
 
   return token;
+}
+
+export function getPushMessaging() {
+  const config = getPushNotificationConfig();
+  const app =
+    getApps()[0] ??
+    initializeApp({
+      apiKey: config.apiKey,
+      projectId: config.projectId,
+      messagingSenderId: config.messagingSenderId,
+      appId: config.appId,
+    });
+  return getMessaging(app);
 }
 
 function assertPushNotificationsSupported() {

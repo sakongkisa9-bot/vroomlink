@@ -35,6 +35,7 @@ import { YardMaintenanceScreen } from "@/components/MaintenanceScreen";
 import { YardSettings } from "@/components/YardSettings";
 import { PLAN_LIMITS } from "@/lib/billing-plans";
 import { CustomerDepositQueue } from "@/components/CustomerDepositQueue";
+import { BuyerRegistry } from "@/components/BuyerRegistry";
 import {
   createDealerWorker,
   createCarWithImportCosts,
@@ -132,6 +133,7 @@ export function DealerWorkspace({
     | "settings"
     | "deals"
     | "deposits"
+    | "buyers"
     | "billing"
   >(initialSection ?? (expectedRole === "OWNER" ? "overview" : "inventory"));
   const [costingOpen, setCostingOpen] = useState(false);
@@ -684,6 +686,24 @@ export function DealerWorkspace({
             </button>
             <button
               type="button"
+              onClick={() => setSection("buyers")}
+              className={`vroom-tab whitespace-nowrap border-b-2 px-3 py-2 text-sm font-semibold ${section === "buyers" ? "vroom-tab-active border-primary text-primary" : "border-transparent text-muted-foreground"}`}
+            >
+              Buyers
+              {liveDashboard.buyers.filter(
+                (buyer) => buyer.status === "pending_approval",
+              ).length > 0 && (
+                <span className="ml-1.5 rounded-full bg-amber-500 px-1.5 py-0.5 text-[11px] text-white">
+                  {
+                    liveDashboard.buyers.filter(
+                      (buyer) => buyer.status === "pending_approval",
+                    ).length
+                  }
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
               onClick={() => setSection("deposits")}
               className={`vroom-tab whitespace-nowrap border-b-2 px-3 py-2 text-sm font-semibold ${section === "deposits" ? "vroom-tab-active border-primary text-primary" : "border-transparent text-muted-foreground"}`}
             >
@@ -759,6 +779,13 @@ export function DealerWorkspace({
           ) : section === "deposits" ? (
             <CustomerDepositQueue
               reservations={liveDashboard.depositReservations}
+              onChanged={() => void loadOwnerDashboard()}
+            />
+          ) : section === "buyers" ? (
+            <BuyerRegistry
+              buyers={liveDashboard.buyers}
+              cars={liveDashboard.cars}
+              stages={liveDashboard.stages}
               onChanged={() => void loadOwnerDashboard()}
             />
           ) : (
@@ -1713,6 +1740,14 @@ function SalesManagement({
   const [includePreOrder, setIncludePreOrder] = useState(false);
   const [payoutFilter, setPayoutFilter] = useState<"all" | "pending">("all");
   const [selectedCarId, setSelectedCarId] = useState("");
+  const [selectedBuyerId, setSelectedBuyerId] = useState("");
+  const [buyerDetails, setBuyerDetails] = useState({
+    name: "",
+    phone: "",
+    nationalId: "",
+    kraPin: "",
+    paymentMethod: "cash",
+  });
   const stageById = new Map(dashboard.stages.map((stage) => [stage.id, stage]));
   const readyCars = dashboard.cars.filter(
     (car) => stageById.get(car.stage_id)?.is_available,
@@ -1729,6 +1764,9 @@ function SalesManagement({
   const selectedEarlyCar = earlyCars.find((car) => car.id === effectiveCarId);
   const activeBrokers = dashboard.staff.filter(
     (worker) => worker.workspace_role === "BROKER" && worker.is_active,
+  );
+  const approvedBuyers = dashboard.buyers.filter(
+    (buyer) => buyer.status === "approved",
   );
   const visibleSales = dashboard.sales.filter(
     (sale) =>
@@ -1876,6 +1914,7 @@ function SalesManagement({
             String(form.get("salespersonWorkerId") ?? "") || null,
           allowPreOrder: Boolean(selectedEarlyCar),
           finalSalePrice: Number(form.get("finalSalePrice")),
+          buyerId: selectedBuyerId || null,
         },
       });
       toast.success(
@@ -1886,6 +1925,14 @@ function SalesManagement({
       formElement.reset();
       setIncludePreOrder(false);
       setSelectedCarId("");
+      setSelectedBuyerId("");
+      setBuyerDetails({
+        name: "",
+        phone: "",
+        nationalId: "",
+        kraPin: "",
+        paymentMethod: "cash",
+      });
       onSaved();
     } catch (error) {
       console.error("Could not record completed vehicle sale", error);
@@ -1958,6 +2005,119 @@ function SalesManagement({
           and calculates commission from the final sale price.
         </p>
         <div className="mt-5 grid gap-4 sm:grid-cols-2">
+          <label className="space-y-1.5 text-sm font-medium sm:col-span-2">
+            Link to approved buyer
+            <select
+              name="buyerId"
+              value={selectedBuyerId}
+              onChange={(event) => {
+                const buyerId = event.target.value;
+                setSelectedBuyerId(buyerId);
+                const buyer = approvedBuyers.find(
+                  (candidate) => candidate.id === buyerId,
+                );
+                setBuyerDetails(
+                  buyer
+                    ? {
+                        name: buyer.full_name,
+                        phone: buyer.phone,
+                        nationalId: buyer.national_id_or_passport,
+                        kraPin: buyer.kra_pin ?? "",
+                        paymentMethod: buyer.payment_method,
+                      }
+                    : {
+                        name: "",
+                        phone: "",
+                        nationalId: "",
+                        kraPin: "",
+                        paymentMethod: "cash",
+                      },
+                );
+              }}
+              className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+            >
+              <option value="">No buyer link</option>
+              {approvedBuyers.map((buyer) => (
+                <option key={buyer.id} value={buyer.id}>
+                  {buyer.full_name} · {buyer.phone}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="space-y-1.5 text-sm font-medium">
+            Buyer name
+            <input
+              name="buyerName"
+              value={buyerDetails.name}
+              onChange={(event) =>
+                setBuyerDetails((current) => ({
+                  ...current,
+                  name: event.target.value,
+                }))
+              }
+              className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+            />
+          </label>
+          <label className="space-y-1.5 text-sm font-medium">
+            Buyer phone
+            <input
+              name="buyerPhone"
+              value={buyerDetails.phone}
+              onChange={(event) =>
+                setBuyerDetails((current) => ({
+                  ...current,
+                  phone: event.target.value,
+                }))
+              }
+              className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+            />
+          </label>
+          <label className="space-y-1.5 text-sm font-medium">
+            National ID / Passport
+            <input
+              name="buyerNationalId"
+              value={buyerDetails.nationalId}
+              onChange={(event) =>
+                setBuyerDetails((current) => ({
+                  ...current,
+                  nationalId: event.target.value,
+                }))
+              }
+              className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+            />
+          </label>
+          <label className="space-y-1.5 text-sm font-medium">
+            KRA PIN
+            <input
+              name="buyerKraPin"
+              value={buyerDetails.kraPin}
+              onChange={(event) =>
+                setBuyerDetails((current) => ({
+                  ...current,
+                  kraPin: event.target.value,
+                }))
+              }
+              className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+            />
+          </label>
+          <label className="space-y-1.5 text-sm font-medium sm:col-span-2">
+            Buying mode
+            <select
+              name="buyerPaymentMethod"
+              value={buyerDetails.paymentMethod}
+              onChange={(event) =>
+                setBuyerDetails((current) => ({
+                  ...current,
+                  paymentMethod: event.target.value,
+                }))
+              }
+              className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+            >
+              <option value="cash">Cash</option>
+              <option value="bank_finance">Bank / SACCO Finance</option>
+              <option value="installment">Installment</option>
+            </select>
+          </label>
           <div className="space-y-2">
             <label className="block space-y-1.5 text-sm font-medium">
               Vehicle

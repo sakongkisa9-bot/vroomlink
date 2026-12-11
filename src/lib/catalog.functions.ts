@@ -84,6 +84,28 @@ const depositSchema = z.object({
   note: z.string().trim().max(500).optional(),
 });
 
+const buyerRegistrationSchema = z.object({
+  yardSlug: publicYardSchema.shape.slug,
+  fullName: z.string().trim().min(2).max(160),
+  phone: z
+    .string()
+    .trim()
+    .regex(/^(\+?254|0)[17]\d{8}$/, "Enter a valid Kenyan phone number"),
+  email: z
+    .string()
+    .trim()
+    .email()
+    .max(254)
+    .transform((value) => value.toLowerCase())
+    .optional(),
+  nationalIdOrPassport: z.string().trim().min(2).max(80),
+  kraPin: z.string().trim().max(30).optional(),
+  interestedVehicleId: z.string().uuid().optional(),
+  budgetKsh: z.number().int().positive().safe().optional(),
+  paymentMethod: z.enum(["cash", "bank_finance", "installment"]),
+  notes: z.string().trim().max(1000).optional(),
+});
+
 const customerDepositProofSchema = z.object({
   vehicleId: z.string().uuid(),
   customerName: z.string().trim().min(2).max(100),
@@ -171,5 +193,27 @@ export const createBookingDeposit = createServerFn({ method: "POST" })
       referralBrokerId: data.ref ?? null,
       preferredDate: data.preferredDate ?? null,
       note: data.note ?? null,
+    });
+
+export const registerPublicYardBuyer = createServerFn({ method: "POST" })
+    .middleware([requireRailwaySystemActiveMiddleware])
+    .inputValidator((input: z.input<typeof buyerRegistrationSchema>) =>
+      buyerRegistrationSchema.parse(input),
+    )
+    .handler(async ({ data }) => {
+      const { createRailwayBuyerRegistration } =
+        await import("./railway.server");
+      return createRailwayBuyerRegistration({
+        yardSlug: data.yardSlug,
+        fullName: data.fullName,
+        phone: data.phone,
+        email: data.email ?? null,
+        nationalIdOrPassport: data.nationalIdOrPassport,
+        kraPin: data.kraPin ?? null,
+        interestedVehicleId: data.interestedVehicleId ?? null,
+        budgetKsh: data.budgetKsh ?? null,
+        paymentMethod: data.paymentMethod,
+        notes: data.notes ?? null,
+      });
     });
   });

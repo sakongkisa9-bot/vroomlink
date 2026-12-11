@@ -562,6 +562,82 @@ export async function createRailwayBookingDeposit(input: {
   return { reference: result.reference, amount: result.amount };
 }
 
+export async function createRailwayBuyerRegistration(input: {
+  yardSlug: string;
+  fullName: string;
+  phone: string;
+  email: string | null;
+  nationalIdOrPassport: string;
+  kraPin: string | null;
+  interestedVehicleId: string | null;
+  budgetKsh: number | null;
+  paymentMethod: "cash" | "bank_finance" | "installment";
+  notes: string | null;
+}): Promise<{ buyerId: string }> {
+  const result = await withRailwayTransaction({}, async (transaction) => {
+    await transaction`
+      select set_config('app.buyer_registration_return', 'true', true)
+    `;
+    const [buyer] = await transaction<{ id: string; yard_id: string }[]>`
+      insert into yard_buyers (
+        yard_id, full_name, phone, email, national_id_or_passport, kra_pin,
+        interested_vehicle_id, budget_ksh, payment_method, status,
+        registered_by_source, notes
+      )
+      select d.id, ${input.fullName}, ${input.phone}, ${input.email},
+        ${input.nationalIdOrPassport}, ${input.kraPin},
+        ${input.interestedVehicleId}::uuid, ${input.budgetKsh},
+        ${input.paymentMethod}, 'pending_approval', 'self_qr', ${input.notes}
+      from dealers d
+      where d.slug = ${input.yardSlug}
+        and d.is_active
+        and d.subscription_status in ('trial', 'active')
+        and (
+          coalesce(d.current_period_end, d.subscription_expires_at) > now()
+          or (
+            d.subscription_status = 'active'
+            and d.current_period_end is null
+          )
+        )
+        and (
+          ${input.interestedVehicleId}::uuid is null
+          or exists (
+            select 1
+            from cars c
+            join yard_stages s
+              on s.id = c.stage_id and s.yard_id = c.dealer_id
+            where c.id = ${input.interestedVehicleId}::uuid
+              and c.dealer_id = d.id
+              and c.is_published
+              and c.deleted_at is null
+              and s.is_available
+              and not exists (
+                select 1 from vehicle_sales vs where vs.car_id = c.id
+              )
+          )
+        )
+      returning id, yard_id
+    `;
+    if (!buyer)
+      throw new Error(
+        "The yard or selected vehicle is not available for registration.",
+      );
+    return { buyerId: buyer.id, yardId: buyer.yard_id };
+  });
+
+  const { sendPushToYardUsers } = await import("./push.server");
+  await sendPushToYardUsers(
+    result.yardId,
+    ["OWNER", "YARD_MANAGER"],
+    {
+      title: `New Walk-In Buyer Registration: ${input.fullName} — Tap to Approve`,
+      body: "A new walk-in buyer registration is waiting for approval.",
+      url: "/",
+    },
+  );
+  return { buyerId: result.buyerId };
+}
+
 export async function requireRailwaySystemActive(): Promise<void> {
   if (!(await isRailwaySystemActive())) throw new SystemMaintenanceError();
 }

@@ -20,6 +20,7 @@ import {
   createBookingDeposit,
   getPublicBrokerPhone,
   recordPublicBrokerReferralActivity,
+  registerPublicYardBuyer,
   submitCustomerDepositProof,
 } from "@/lib/catalog.functions";
 import type { PublicVehicle, PublicYard } from "@/lib/catalog.types";
@@ -43,6 +44,7 @@ const searchSchema = z.object({
   max: z.coerce.number().optional(),
   loc: z.enum(["yard", "transit"]).optional(),
   ref: z.string().optional(),
+  register: z.enum(["buyer"]).optional(),
 });
 
 export const Route = createFileRoute("/y/$slug/")({
@@ -87,6 +89,7 @@ function PublicYardShowroom() {
     recordPublicBrokerReferralActivity,
   );
   const [selected, setSelected] = useState<PublicVehicle | null>(null);
+  const [buyerRegistrationOpen, setBuyerRegistrationOpen] = useState(false);
   const [persistedReferral, setPersistedReferral] = useState<string>();
   const [brokerPhone, setBrokerPhone] = useState<string | null>(null);
   const [brokerPhoneLoading, setBrokerPhoneLoading] = useState(false);
@@ -155,6 +158,10 @@ function PublicYardShowroom() {
     setMakeFilter(search.make ?? "All");
     setLocationFilter(search.loc);
   }, [search.q, search.min, search.max, search.make, search.loc]);
+
+  useEffect(() => {
+    if (search.register === "buyer") setBuyerRegistrationOpen(true);
+  }, [search.register]);
 
   const makes = useMemo(
     () => [
@@ -239,7 +246,16 @@ function PublicYardShowroom() {
               <p className="mt-1 text-sm text-slate-400">{yard.location}</p>
             </div>
           </div>
-          <YardQrCodeButton yardName={yard.name} slug={slug} />
+          <div className="flex flex-wrap justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setBuyerRegistrationOpen(true)}
+              className="h-10 rounded-lg border border-teal-300/60 px-4 text-sm font-semibold text-teal-200 hover:bg-teal-300/10"
+            >
+              Register as a Buyer
+            </button>
+            <YardQrCodeButton yardName={yard.name} slug={slug} />
+          </div>
         </div>
       </header>
 
@@ -336,7 +352,181 @@ function PublicYardShowroom() {
           onOpenChange={(open) => !open && setSelected(null)}
         />
       )}
+      <BuyerRegistrationDialog
+        yardSlug={slug}
+        vehicles={vehicles}
+        open={buyerRegistrationOpen}
+        onOpenChange={setBuyerRegistrationOpen}
+      />
     </div>
+  );
+}
+
+function BuyerRegistrationDialog({
+  yardSlug,
+  vehicles,
+  open,
+  onOpenChange,
+}: {
+  yardSlug: string;
+  vehicles: PublicVehicle[];
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const registerBuyer = useServerFn(registerPublicYardBuyer);
+  const [submitting, setSubmitting] = useState(false);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setSubmitting(true);
+    try {
+      await registerBuyer({
+        data: {
+          yardSlug,
+          fullName: String(form.get("fullName")),
+          phone: String(form.get("phone")),
+          email: String(form.get("email") ?? "").trim() || undefined,
+          nationalIdOrPassport: String(form.get("nationalIdOrPassport")),
+          kraPin: String(form.get("kraPin") ?? "").trim() || undefined,
+          interestedVehicleId:
+            String(form.get("interestedVehicleId") ?? "") || undefined,
+          budgetKsh:
+            Number(form.get("budgetKsh")) > 0
+              ? Number(form.get("budgetKsh"))
+              : undefined,
+          paymentMethod: String(form.get("paymentMethod")) as
+            | "cash"
+            | "bank_finance"
+            | "installment",
+          notes: String(form.get("notes") ?? "").trim() || undefined,
+        },
+      });
+      toast.success(
+        "Buyer registration submitted. The yard will review it shortly.",
+      );
+      event.currentTarget.reset();
+      onOpenChange(false);
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Could not submit buyer registration.",
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[90vh] max-w-xl overflow-y-auto bg-[#10201d] text-slate-100">
+        <DialogHeader>
+          <DialogTitle>Register as a Buyer</DialogTitle>
+          <DialogDescription className="text-slate-400">
+            Submit your details for yard staff approval.
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          onSubmit={(event) => void submit(event)}
+          className="grid gap-4 sm:grid-cols-2"
+        >
+          <label className="space-y-1.5 text-sm font-medium sm:col-span-2">
+            Full Name
+            <input
+              name="fullName"
+              required
+              minLength={2}
+              className="h-10 w-full rounded-lg border border-white/10 bg-white/[0.05] px-3"
+            />
+          </label>
+          <label className="space-y-1.5 text-sm font-medium">
+            Phone / WhatsApp Number
+            <input
+              name="phone"
+              required
+              className="h-10 w-full rounded-lg border border-white/10 bg-white/[0.05] px-3"
+            />
+          </label>
+          <label className="space-y-1.5 text-sm font-medium">
+            Email (optional)
+            <input
+              name="email"
+              type="email"
+              className="h-10 w-full rounded-lg border border-white/10 bg-white/[0.05] px-3"
+            />
+          </label>
+          <label className="space-y-1.5 text-sm font-medium">
+            National ID / Passport No.
+            <input
+              name="nationalIdOrPassport"
+              required
+              className="h-10 w-full rounded-lg border border-white/10 bg-white/[0.05] px-3"
+            />
+          </label>
+          <label className="space-y-1.5 text-sm font-medium">
+            KRA PIN (optional)
+            <input
+              name="kraPin"
+              className="h-10 w-full rounded-lg border border-white/10 bg-white/[0.05] px-3"
+            />
+          </label>
+          <label className="space-y-1.5 text-sm font-medium sm:col-span-2">
+            Vehicle of Interest
+            <select
+              name="interestedVehicleId"
+              className="h-10 w-full rounded-lg border border-white/10 bg-[#10201d] px-3"
+            >
+              <option value="">No vehicle selected</option>
+              {vehicles
+                .filter((vehicle) => vehicle.is_available)
+                .map((vehicle) => (
+                  <option key={vehicle.id} value={vehicle.id}>
+                    {vehicle.year} {vehicle.make} {vehicle.model}
+                  </option>
+                ))}
+            </select>
+          </label>
+          <label className="space-y-1.5 text-sm font-medium">
+            Buying Mode
+            <select
+              name="paymentMethod"
+              required
+              className="h-10 w-full rounded-lg border border-white/10 bg-[#10201d] px-3"
+            >
+              <option value="cash">Cash</option>
+              <option value="bank_finance">Bank / SACCO Finance</option>
+              <option value="installment">Installment</option>
+            </select>
+          </label>
+          <label className="space-y-1.5 text-sm font-medium">
+            Budget (KSh)
+            <input
+              name="budgetKsh"
+              type="number"
+              min="1"
+              step="1"
+              className="h-10 w-full rounded-lg border border-white/10 bg-white/[0.05] px-3"
+            />
+          </label>
+          <label className="space-y-1.5 text-sm font-medium sm:col-span-2">
+            Notes
+            <textarea
+              name="notes"
+              rows={3}
+              className="w-full rounded-lg border border-white/10 bg-white/[0.05] px-3 py-2"
+            />
+          </label>
+          <button
+            type="submit"
+            disabled={submitting}
+            className="h-10 rounded-lg bg-teal-300 px-4 text-sm font-semibold text-[#092d32] disabled:opacity-50 sm:col-span-2"
+          >
+            {submitting ? "Submitting…" : "Submit Buyer Registration"}
+          </button>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 

@@ -14,6 +14,70 @@ type ServerEntry = {
 let serverEntryPromise: Promise<ServerEntry> | undefined;
 const MAX_REQUEST_BODY_BYTES = 50 * 1024 * 1024;
 
+function firebaseMessagingServiceWorkerResponse(): Response {
+  const firebaseConfig = {
+    apiKey: process.env["VITE_FIREBASE_API_KEY"],
+    projectId: process.env["VITE_FIREBASE_PROJECT_ID"],
+    messagingSenderId:
+      process.env["VITE_FIREBASE_MESSAGING_SENDER_ID"],
+    appId: process.env["VITE_FIREBASE_APP_ID"],
+  };
+  if (Object.values(firebaseConfig).some((value) => !value)) {
+    console.error("[FCM Error]", "Firebase messaging config is incomplete.");
+    return new Response("Firebase messaging is not configured.", {
+      status: 500,
+      headers: { "content-type": "text/plain; charset=utf-8" },
+    });
+  }
+
+  const script = `
+const firebaseConfig = ${JSON.stringify(firebaseConfig)};
+
+importScripts(
+  "https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js",
+  "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js",
+);
+
+firebase.initializeApp(firebaseConfig);
+firebase.messaging().onBackgroundMessage((payload) => {
+  const data = payload.data || {};
+  return self.registration.showNotification(data.title || "VroomLink", {
+    body: data.body || "",
+    icon: "/icon-192.png",
+    badge: "/icon-192.png",
+    data: { url: data.url || "/" },
+  });
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const targetUrl = event.notification.data?.url || "/";
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(
+      (clients) => {
+        const matchingClient = clients.find((client) =>
+          client.url.startsWith(self.location.origin),
+        );
+        if (matchingClient) {
+          matchingClient.navigate(targetUrl);
+          return matchingClient.focus();
+        }
+        return self.clients.openWindow(targetUrl);
+      },
+    ),
+  );
+});
+`;
+
+  return new Response(script, {
+    headers: {
+      "content-type": "application/javascript; charset=utf-8",
+      "cache-control": "no-cache",
+      "service-worker-allowed": "/",
+    },
+  });
+}
+
 async function getServerEntry(): Promise<ServerEntry> {
   if (!serverEntryPromise) {
     serverEntryPromise = import("@tanstack/react-start/server-entry").then(
@@ -101,6 +165,9 @@ export default {
       });
 
     try {
+      if (new URL(request.url).pathname === "/firebase-messaging-sw.js")
+        return firebaseMessagingServiceWorkerResponse();
+
       const handler = await getServerEntry();
       const response = await handler.fetch(limitRequestBody(request), env, ctx);
       return await normalizeCatastrophicSsrResponse(response);

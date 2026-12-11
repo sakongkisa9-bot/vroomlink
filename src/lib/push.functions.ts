@@ -8,6 +8,10 @@ const savePushTokenSchema = z.object({
   token: z.string().trim().min(1),
 });
 
+const sendTestPushSchema = z.object({
+  yardId: z.string().uuid(),
+});
+
 export const savePushToken = createServerFn({ method: "POST" })
   .middleware([requireRailwayAuth])
   .inputValidator((input: z.input<typeof savePushTokenSchema>) =>
@@ -47,4 +51,52 @@ export const savePushToken = createServerFn({ method: "POST" })
       },
     );
     return { saved: true };
+  });
+
+export const sendTestPushToCurrentUser = createServerFn({ method: "POST" })
+  .middleware([requireRailwayAuth])
+  .inputValidator((input: z.input<typeof sendTestPushSchema>) =>
+    sendTestPushSchema.parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const tokenRows = await withRailwayTransaction(
+      {
+        userId: context.userId,
+        workerEmail:
+          typeof context.claims.email === "string"
+            ? context.claims.email
+            : "unknown",
+      },
+      async (transaction) =>
+        transaction<{ token: string }[]>`
+          select token
+          from user_push_tokens
+          where user_id = ${context.userId}::uuid
+            and yard_id = ${data.yardId}::uuid
+          limit 1
+        `,
+    );
+
+    if (tokenRows.length === 0) return { sent: 0 };
+
+    try {
+      const { sendPushToTokens } = await import("./push.server");
+      const result = await sendPushToTokens(
+        tokenRows.map((row) => row.token),
+        {
+          title: "VroomLink test push",
+          body: "This test push reached your phone.",
+          url: "/",
+        },
+      );
+      if (result.error) return { error: result.error };
+      return { sent: result.sent };
+    } catch (error) {
+      return {
+        error:
+          error instanceof Error
+            ? error.message
+            : "Could not send the test push notification.",
+      };
+    }
   });

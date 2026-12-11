@@ -1,14 +1,19 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
+import { onMessage } from "firebase/messaging";
 import { Bell } from "lucide-react";
 import { toast } from "sonner";
 import { SiteHeader } from "@/components/SiteHeader";
 import {
   enablePushNotifications,
+  getPushMessaging,
   syncPushNotifications,
 } from "@/lib/push-notifications";
-import { savePushToken } from "@/lib/push.functions";
+import {
+  savePushToken,
+  sendTestPushToCurrentUser,
+} from "@/lib/push.functions";
 
 type PortalShellProps = {
   title: string;
@@ -20,7 +25,10 @@ type PortalShellProps = {
 
 function PushAlertsButton({ yardId }: { yardId: string }) {
   const saveToken = useServerFn(savePushToken);
+  const sendTestPush = useServerFn(sendTestPushToCurrentUser);
   const [busy, setBusy] = useState(false);
+  const [testBusy, setTestBusy] = useState(false);
+  const [testResult, setTestResult] = useState("");
   const [permission, setPermission] = useState<
     NotificationPermission | "unknown"
   >("unknown");
@@ -92,12 +100,55 @@ function PushAlertsButton({ yardId }: { yardId: string }) {
     }
   }
 
+  async function sendTestPushNotification() {
+    setTestBusy(true);
+    setTestResult("");
+    try {
+      const result = await sendTestPush({ data: { yardId } });
+      if ("error" in result) {
+        setTestResult(result.error);
+        toast.error(result.error);
+      } else {
+        const message = `Sent to ${result.sent} device(s)`;
+        setTestResult(message);
+        toast.success(message);
+      }
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Could not send the test push notification.";
+      setTestResult(message);
+      toast.error(message);
+    } finally {
+      setTestBusy(false);
+    }
+  }
+
   if (permission === "granted") {
     return (
-      <span className="inline-flex h-10 items-center gap-2 rounded-lg border bg-card px-3 text-sm font-semibold text-muted-foreground">
-        <Bell className="h-4 w-4" />
-        Alerts Active
-      </span>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="inline-flex h-10 items-center gap-2 rounded-lg border bg-card px-3 text-sm font-semibold text-muted-foreground">
+          <Bell className="h-4 w-4" />
+          Alerts Active
+        </span>
+        <button
+          type="button"
+          onClick={() => void sendTestPushNotification()}
+          disabled={testBusy}
+          className="h-10 rounded-lg border bg-card px-3 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {testBusy ? "Sending…" : "Test Push Notification"}
+        </button>
+        {testResult && (
+          <span
+            role="status"
+            className="text-xs font-medium text-muted-foreground"
+          >
+            {testResult}
+          </span>
+        )}
+      </div>
     );
   }
 
@@ -143,6 +194,44 @@ export function PortalShell({
   yardSlug,
   yardId,
 }: PortalShellProps) {
+  useEffect(() => {
+    let unsubscribe = () => {};
+
+    void Promise.resolve()
+      .then(() => getPushMessaging())
+      .then((messaging) => {
+        unsubscribe = onMessage(messaging, (payload) => {
+          const data = payload.data ?? {};
+          const title =
+            payload.notification?.title || data.title || "VroomLink";
+          const body =
+            payload.notification?.body || data.body || "";
+          toast.info(body ? `${title}: ${body}` : title);
+
+          void navigator.serviceWorker
+            .getRegistration("/firebase-messaging-sw.js")
+            .then(async (registration) => {
+              const activeRegistration =
+                registration ?? (await navigator.serviceWorker.ready);
+              await activeRegistration.showNotification(title, {
+                body,
+                icon: "/icon-192.png",
+                badge: "/icon-192.png",
+                data: { url: data.url || "/" },
+              });
+            })
+            .catch((error) => {
+              console.error("Could not show foreground push alert.", error);
+            });
+        });
+      })
+      .catch((error) => {
+        console.error("Could not initialize foreground push alerts.", error);
+      });
+
+    return () => unsubscribe();
+  }, []);
+
   return (
     <div className="min-h-screen">
       <SiteHeader />
