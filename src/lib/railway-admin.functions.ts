@@ -407,7 +407,7 @@ const createDealerSchema = z.object({
     .transform((value) => value.toLowerCase()),
   ownerTemporaryPassword: temporaryPassword.nullable().optional(),
   planTier: z.enum(["growth", "pro", "enterprise"]),
-  subscriptionStatus: z.enum(["trial", "active", "suspended"]),
+  subscriptionStatus: z.enum(["trial", "active", "past_due", "suspended"]),
   setupDepositPaidKes: z.number().int().nonnegative(),
   subscriptionExpiresAt: z
     .string()
@@ -448,7 +448,7 @@ const updateDealerSchema = z.object({
     .max(254)
     .transform((value) => value.toLowerCase()),
   planTier: z.enum(["growth", "pro", "enterprise"]),
-  subscriptionStatus: z.enum(["trial", "active", "suspended"]),
+  subscriptionStatus: z.enum(["trial", "active", "past_due", "suspended"]),
   setupDepositPaidKes: z.number().int().nonnegative(),
   subscriptionExpiresAt: z
     .string()
@@ -3459,10 +3459,11 @@ export const resolveAuthenticatedPortalAccess = createServerFn({
           subscription_locked: boolean;
           subscription_status: string;
           shutdown_reason: string;
+          is_shut_down: boolean;
         }[]
       >`
         select dealer_id, yard_name, slug, workspace_role, subscription_locked,
-          subscription_status, shutdown_reason
+          subscription_status, shutdown_reason, is_shut_down
         from current_yard_portals()
         order by yard_name, slug, workspace_role
       `;
@@ -3486,6 +3487,7 @@ export const resolveAuthenticatedPortalAccess = createServerFn({
           subscriptionLocked: yard.subscription_locked,
           subscriptionStatus: yard.subscription_status,
           shutdownReason: yard.shutdown_reason,
+          isShutDown: yard.is_shut_down,
         })),
         isDeveloper: Boolean(platformAdmin),
         applicationStatus: application?.status ?? null,
@@ -3516,10 +3518,11 @@ export const resolveYardPortalAccess = createServerFn({ method: "GET" })
           subscription_locked: boolean;
           subscription_status: string;
           shutdown_reason: string;
+          is_shut_down: boolean;
         }[]
       >`
         select dealer_id, workspace_role, yard_name, subscription_locked,
-          subscription_status, shutdown_reason
+          subscription_status, shutdown_reason, is_shut_down
         from current_yard_portals()
         where slug = ${data.slug} and workspace_role = ${roles[data.role]}
         limit 1
@@ -3535,6 +3538,7 @@ export const resolveYardPortalAccess = createServerFn({ method: "GET" })
         subscriptionLocked: membership.subscription_locked,
         subscriptionStatus: membership.subscription_status,
         shutdownReason: membership.shutdown_reason,
+        isShutDown: membership.is_shut_down,
       };
     });
   });
@@ -3695,6 +3699,7 @@ export const getDeveloperDashboard = createServerFn({ method: "GET" })
             slug: string;
             whatsapp_phone: string;
             is_active: boolean;
+            is_shut_down: boolean;
             subscription_status: "trial" | "active" | "past_due" | "suspended";
             plan_tier: PlanTier;
             setup_fee_paid: boolean;
@@ -3708,7 +3713,8 @@ export const getDeveloperDashboard = createServerFn({ method: "GET" })
           }[]
         >`
           select d.id, d.showroom_name, d.location, d.slug, d.whatsapp_phone,
-            d.is_active, d.subscription_status, d.plan_tier, d.setup_fee_paid,
+            d.is_active, d.is_shut_down, d.subscription_status, d.plan_tier,
+            d.setup_fee_paid,
             d.setup_deposit_paid_kes, d.custom_domain, d.logo_url, d.brand_color,
             coalesce((
               select w.full_name from workers w
@@ -3860,20 +3866,7 @@ export const setDealerAvailability = createServerFn({ method: "POST" })
           const [dealer] = await transaction<{ id: string }[]>`
             update dealers
             set is_active = ${data.active},
-              subscription_status = case
-                when not ${data.active} then 'suspended'
-                when coalesce(current_period_end, subscription_expires_at) > now()
-                  or (subscription_status = 'active' and current_period_end is null)
-                  then 'active'
-                else subscription_status
-              end,
-              shutdown_reason = case
-                when not ${data.active} then 'maintenance'
-                when coalesce(current_period_end, subscription_expires_at) > now()
-                  or (subscription_status = 'active' and current_period_end is null)
-                  then 'maintenance'
-                else shutdown_reason
-              end,
+              is_shut_down = ${!data.active},
               updated_at = now()
             where id = ${dealerId}
             returning id
@@ -3909,17 +3902,13 @@ export const setDealerSubscriptionActive = createServerFn({ method: "POST" })
       async (transaction) => {
         const [dealer] = await transaction<{ id: string }[]>`
           update dealers
-          set subscription_status = ${data.active ? "active" : "suspended"},
-            shutdown_reason = case
-              when ${data.active} then shutdown_reason
-              else 'maintenance'
-            end,
+          set subscription_status = ${data.active ? "active" : "past_due"},
             updated_at = now()
           where id = ${data.dealerId}
             and (
               not ${data.active}
+              or current_period_end is null
               or coalesce(current_period_end, subscription_expires_at) > now()
-              or (subscription_status = 'active' and current_period_end is null)
             )
           returning id
         `;
@@ -4041,10 +4030,6 @@ export const updateDealerAccount = createServerFn({ method: "POST" })
             whatsapp_phone = ${data.whatsappPhone},
             plan_tier = ${data.planTier},
             subscription_status = ${data.subscriptionStatus},
-            shutdown_reason = case
-              when ${data.subscriptionStatus} = 'suspended' then 'maintenance'
-              else shutdown_reason
-            end,
             subscription_expires_at = ${data.subscriptionExpiresAt},
             current_period_end = ${data.subscriptionExpiresAt},
             setup_deposit_paid_kes = ${data.setupDepositPaidKes},
@@ -4064,18 +4049,10 @@ export const updateDealerAccount = createServerFn({ method: "POST" })
             "Yard not found. Refresh the dashboard and try again.",
           );
 
-        const [owner] = await transaction<{ id: string }[]>`
-          select id from workers
-          where dealer_id = ${dealer.id} and workspace_role = 'OWNER'
-          order by created_at asc
-          limit 1
-          for update
-        `;
-        if (!owner)
-          throw new Error("The yard owner account could not be found.");
         await transaction`
-          update workers set full_name = ${data.ownerName}, email = ${data.ownerEmail}
-          where id = ${owner.id} and dealer_id = ${dealer.id}
+          select upsert_developer_yard_owner(
+            ${dealer.id}, ${data.ownerName}, ${data.ownerEmail}
+          )
         `;
 
         return { dealerId: dealer.id };

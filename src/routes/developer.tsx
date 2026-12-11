@@ -41,7 +41,7 @@ type DealerFormValues = {
   ownerEmail: string;
   ownerTemporaryPassword: string;
   planTier: PlanTier;
-  subscriptionStatus: "trial" | "active" | "suspended";
+  subscriptionStatus: "trial" | "active" | "past_due" | "suspended";
   setupDepositPaidKes: string;
   subscriptionExpiresAt: string;
   customDomain: string;
@@ -217,12 +217,7 @@ function DeveloperAdmin() {
       ownerName: dealer.owner_name,
       ownerEmail: dealer.owner_email,
       planTier: dealer.plan_tier,
-      subscriptionStatus:
-        dealer.subscription_status === "suspended"
-          ? "suspended"
-          : dealer.subscription_status === "active"
-            ? "active"
-            : "trial",
+      subscriptionStatus: dealer.subscription_status,
       setupDepositPaidKes: String(dealer.setup_deposit_paid_kes),
       subscriptionExpiresAt: localDate(dealer.subscription_expires_at),
       customDomain: dealer.custom_domain ?? "",
@@ -667,11 +662,11 @@ function DeveloperAdmin() {
                               : "Subscription inactive"}
                           </button>
                           <span
-                            className={`rounded-full px-2.5 py-1 text-xs font-semibold ${dealer.is_active ? "bg-blue-100 text-blue-800" : "bg-gray-200 text-gray-800"}`}
+                            className={`rounded-full px-2.5 py-1 text-xs font-semibold ${dealer.is_shut_down ? "bg-gray-200 text-gray-800" : "bg-blue-100 text-blue-800"}`}
                           >
-                            {dealer.is_active
-                              ? "Yard online"
-                              : "Yard shut down"}
+                            {dealer.is_shut_down
+                              ? "Yard shut down"
+                              : "Yard online"}
                           </span>
                           <button
                             type="button"
@@ -679,14 +674,14 @@ function DeveloperAdmin() {
                             onClick={() =>
                               setYardAction({
                                 dealerIds: [dealer.id],
-                                active: !dealer.is_active,
+                                active: dealer.is_shut_down,
                               })
                             }
-                            className={`h-9 rounded-lg px-3 text-sm font-semibold text-white disabled:opacity-50 ${dealer.is_active ? "bg-red-700 hover:bg-red-800" : "bg-primary hover:bg-primary/90"}`}
+                            className={`h-9 rounded-lg px-3 text-sm font-semibold text-white disabled:opacity-50 ${dealer.is_shut_down ? "bg-primary hover:bg-primary/90" : "bg-red-700 hover:bg-red-800"}`}
                           >
-                            {dealer.is_active
-                              ? "Shut down yard"
-                              : "Restore yard"}
+                            {dealer.is_shut_down
+                              ? "Restore yard"
+                              : "Shut down yard"}
                           </button>
                           <button
                             type="button"
@@ -1130,6 +1125,7 @@ function DeveloperAdmin() {
                   >
                     <option value="trial">Trial</option>
                     <option value="active">Active</option>
+                    <option value="past_due">Past due</option>
                     <option value="suspended">Suspended</option>
                   </select>
                 </label>

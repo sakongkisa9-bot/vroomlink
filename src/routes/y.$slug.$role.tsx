@@ -33,15 +33,11 @@ function YardPortal() {
     role,
     yardName,
     subscriptionLocked,
-    subscriptionStatus,
-    shutdownReason,
+    isShutDown,
   } = Route.useLoaderData();
+  if (isShutDown)
+    return <YardMaintenanceScreen yardName={yardName} />;
   if (subscriptionLocked) {
-    if (
-      subscriptionStatus === "suspended" &&
-      shutdownReason !== "subscription_expired"
-    )
-      return <YardMaintenanceScreen yardName={yardName} />;
     return (
       <SubscriptionExpiredScreen
         owner={role === "OWNER"}

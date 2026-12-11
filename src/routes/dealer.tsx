@@ -144,12 +144,7 @@ export function DealerWorkspace({
   const [loadingDashboard, setLoadingDashboard] = useState(false);
   const [lockedYardName, setLockedYardName] = useState<string | null>(null);
   const [lockedYardSlug, setLockedYardSlug] = useState<string | null>(null);
-  const [lockedSubscriptionStatus, setLockedSubscriptionStatus] = useState<
-    string | null
-  >(null);
-  const [lockedShutdownReason, setLockedShutdownReason] = useState<
-    string | null
-  >(null);
+  const [lockedIsShutDown, setLockedIsShutDown] = useState(false);
   const loadDashboard = useServerFn(getDealerDashboard);
   const loadPortalAccess = useServerFn(resolveAuthenticatedPortalAccess);
   const setWorkerActive = useServerFn(setDealerWorkerActive);
@@ -186,22 +181,20 @@ export function DealerWorkspace({
         const lockedYard = access.yards.find(
           (yard) =>
             yard.role === expectedRole &&
-            yard.subscriptionLocked &&
+            (yard.subscriptionLocked || yard.isShutDown) &&
             (!dealerId || yard.dealerId === dealerId),
         );
         if (lockedYard) {
           setLockedYardName(lockedYard.yardName);
           setLockedYardSlug(lockedYard.slug);
-          setLockedSubscriptionStatus(lockedYard.subscriptionStatus);
-          setLockedShutdownReason(lockedYard.shutdownReason);
+          setLockedIsShutDown(lockedYard.isShutDown);
           setLiveDashboard(null);
           setCurrentRole(null);
           return;
         }
         setLockedYardName(null);
         setLockedYardSlug(null);
-        setLockedSubscriptionStatus(null);
-        setLockedShutdownReason(null);
+        setLockedIsShutDown(false);
         const dashboard = await loadDashboard({
           data: { workspaceRole: expectedRole, dealerId },
         });
@@ -220,8 +213,7 @@ export function DealerWorkspace({
         setCurrentRole(null);
         setLockedYardName(null);
         setLockedYardSlug(null);
-        setLockedSubscriptionStatus(null);
-        setLockedShutdownReason(null);
+        setLockedIsShutDown(false);
         console.error("Could not load dealer owner data", error);
         toast.error(
           error instanceof Error
@@ -579,10 +571,7 @@ export function DealerWorkspace({
   }
 
   if (lockedYardName) {
-    if (
-      lockedSubscriptionStatus === "suspended" &&
-      lockedShutdownReason !== "subscription_expired"
-    )
+    if (lockedIsShutDown)
       return <YardMaintenanceScreen yardName={lockedYardName} />;
     return (
       <SubscriptionExpiredScreen
