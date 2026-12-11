@@ -43,7 +43,7 @@ create policy yard_buyers_public_insert
     and exists (
       select 1
       from public.dealers d
-      where d.id = yard_id
+      where d.id = public.yard_buyers.yard_id
         and d.is_active
         and d.subscription_status in ('trial', 'active')
         and (
@@ -62,7 +62,7 @@ create policy yard_buyers_public_insert
         join public.yard_stages s
           on s.id = c.stage_id and s.yard_id = c.dealer_id
         where c.id = interested_vehicle_id
-          and c.dealer_id = yard_id
+          and c.dealer_id = public.yard_buyers.yard_id
           and c.is_published
           and c.deleted_at is null
           and s.is_available
