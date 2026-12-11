@@ -11,9 +11,9 @@ import {
 const CONTACT_INFORMATION = {
   company: "Freeman Innovatech Solutions (VroomLink Kenya)",
   location: "Nairobi, Kenya",
-  phone: "+254 7XX XXX XXX",
-  email: "support@vroomlink.co.ke",
-  hours: "Monday – Saturday, 8:00 AM – 6:00 PM EAT",
+  phone: "+254 142300062",
+  email: "kibetmorgan90@gmail.com",
+  hours: "monday – friday, 8:00 AM – 6:00 PM EAT",
 } as const;
 
 type FooterSection = "about" | "contact" | "terms" | "privacy";
