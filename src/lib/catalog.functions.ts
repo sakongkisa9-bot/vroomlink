@@ -194,6 +194,7 @@ export const createBookingDeposit = createServerFn({ method: "POST" })
       preferredDate: data.preferredDate ?? null,
       note: data.note ?? null,
     });
+  });
 
 export const registerPublicYardBuyer = createServerFn({ method: "POST" })
     .middleware([requireRailwaySystemActiveMiddleware])
@@ -216,4 +217,3 @@ export const registerPublicYardBuyer = createServerFn({ method: "POST" })
         notes: data.notes ?? null,
       });
     });
-  });
