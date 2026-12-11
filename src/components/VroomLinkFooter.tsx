@@ -62,7 +62,7 @@ function SectionHeading({ children }: { children: ReactNode }) {
 
 function SectionParagraph({ children }: { children: ReactNode }) {
   return (
-    <p className="mt-2 text-sm leading-6 text-slate-600">{children}</p>
+    <p className="mt-2 text-sm leading-6 text-slate-700">{children}</p>
   );
 }
 
@@ -256,14 +256,16 @@ export function VroomLinkFooter() {
           if (!open) setActiveSection(null);
         }}
       >
-        <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
+        <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto bg-white text-slate-900">
           {activeDetails && (
             <>
               <DialogHeader>
                 <DialogTitle className="pr-8 text-xl">
                   {activeDetails.title}
                 </DialogTitle>
-                <DialogDescription>{activeDetails.description}</DialogDescription>
+                <DialogDescription className="text-slate-600">
+                  {activeDetails.description}
+                </DialogDescription>
               </DialogHeader>
               <FooterDialogContent section={activeDetails.id} />
             </>
