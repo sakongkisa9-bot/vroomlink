@@ -7,7 +7,12 @@ export async function enablePushNotifications(
   yardId: string,
   saveToken: SavePushToken,
 ): Promise<boolean> {
-  if (!("Notification" in window) || !("serviceWorker" in navigator))
+  if (
+    typeof window === "undefined" ||
+    typeof navigator === "undefined" ||
+    !("Notification" in window) ||
+    !("serviceWorker" in navigator)
+  )
     throw new Error("Push alerts are not supported by this browser.");
 
   const apiKey = import.meta.env["VITE_FIREBASE_API_KEY"];
@@ -22,7 +27,7 @@ export async function enablePushNotifications(
   if (!(await isSupported()))
     throw new Error("Push alerts are not supported by this browser.");
 
-  const permission = await Notification.requestPermission();
+  const permission = await window.Notification.requestPermission();
   if (permission !== "granted")
     throw new Error("Notification permission was not granted.");
 

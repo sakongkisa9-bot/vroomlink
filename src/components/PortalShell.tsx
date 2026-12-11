@@ -4,7 +4,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { Bell } from "lucide-react";
 import { toast } from "sonner";
 import { SiteHeader } from "@/components/SiteHeader";
-import { enablePushNotifications } from "@/lib/push.client";
+import { enablePushNotifications } from "@/lib/push-notifications";
 import { savePushToken } from "@/lib/push.functions";
 
 type PortalShellProps = {
