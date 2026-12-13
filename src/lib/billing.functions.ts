@@ -134,6 +134,7 @@ export const getBillingDashboard = createServerFn({ method: "GET" })
       `;
       return { ...owner, counts: counts!, invoices };
     });
+  });
 
 export const submitEnterpriseActivationRequest = createServerFn({
     method: "POST",
@@ -142,10 +143,12 @@ export const submitEnterpriseActivationRequest = createServerFn({
     .inputValidator((input: z.input<typeof enterpriseRequestSchema>) =>
       enterpriseRequestSchema.parse(input),
     )
-    .handler(async ({ data, context }) => {
-      const user = actor(context);
-      return withRailwayTransaction(user, async (transaction) => {
-        const owner = await getOwner(transaction, user.userId);
+    .handler(async ({ data, context }) =>
+      withRailwayTransaction(actor(context), async (transaction) => {
+        const owner = await getOwner(
+          transaction,
+          actor(context).userId,
+        );
         const [request] = await transaction<{ id: string }[]>`
           insert into partnership_requests (
             request_type, full_name, contact_name, email, phone, yard_name,
@@ -169,9 +172,8 @@ export const submitEnterpriseActivationRequest = createServerFn({
         `;
         if (!request) throw new Error("Could not submit the Enterprise request.");
         return { requestId: request.id, customDomain: data.customDomain };
-      });
-    });
-  });
+      }),
+    );
 
 export const scheduleBillingDowngrade = createServerFn({ method: "POST" })
   .middleware([requireRailwayAuth])
