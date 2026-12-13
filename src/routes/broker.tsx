@@ -388,6 +388,41 @@ export function BrokerDashboard({ initialYardId }: { initialYardId?: string }) {
       yardName={dashboard?.yardName}
       logoUrl={dashboard?.logoUrl}
       brandColor={dashboard?.brandColor}
+      navigation={
+        dashboard?.planTier === "enterprise"
+          ? [
+              {
+                label: "Overview",
+                active: true,
+                onClick: () =>
+                  document
+                    .getElementById("broker-overview")
+                    ?.scrollIntoView({ behavior: "smooth" }),
+              },
+              {
+                label: "Inventory",
+                onClick: () =>
+                  document
+                    .getElementById("broker-inventory")
+                    ?.scrollIntoView({ behavior: "smooth" }),
+              },
+              {
+                label: "Leads",
+                onClick: () =>
+                  document
+                    .getElementById("broker-leads")
+                    ?.scrollIntoView({ behavior: "smooth" }),
+              },
+              {
+                label: "Commissions",
+                onClick: () =>
+                  document
+                    .getElementById("broker-commissions")
+                    ?.scrollIntoView({ behavior: "smooth" }),
+              },
+            ]
+          : undefined
+      }
       title="Broker Workspace"
       description="Your private yard inventory, customer leads, and completed-sale commissions."
     >
@@ -462,7 +497,7 @@ export function BrokerDashboard({ initialYardId }: { initialYardId?: string }) {
         </button>
       </div>
 
-      <section className="grid gap-4 sm:grid-cols-2">
+      <section id="broker-overview" className="grid gap-4 sm:grid-cols-2">
         <MetricCard
           label="Commissions Earned (KSh)"
           value={formatKsh(Number(dashboard.commissionEarnedKsh))}
@@ -480,7 +515,7 @@ export function BrokerDashboard({ initialYardId }: { initialYardId?: string }) {
         />
       </section>
 
-      <section className="vroom-card mt-8 p-5">
+      <section id="broker-inventory" className="vroom-card mt-8 p-5">
         <div className="mb-4">
           <h2 className="text-xl font-semibold">Private broker inventory</h2>
           <p className="mt-1 text-sm text-muted-foreground">
@@ -656,7 +691,7 @@ export function BrokerDashboard({ initialYardId }: { initialYardId?: string }) {
         </div>
       </section>
 
-      <div className="mt-8 grid gap-6 xl:grid-cols-2">
+      <div id="broker-leads" className="mt-8 grid gap-6 xl:grid-cols-2">
         <form
           onSubmit={(event) => void handleSubmitLead(event)}
           className="rounded-2xl border bg-card p-5 shadow-sm"
@@ -801,7 +836,7 @@ export function BrokerDashboard({ initialYardId }: { initialYardId?: string }) {
         </section>
       </div>
 
-      <section className="vroom-card mt-8 p-5">
+      <section id="broker-commissions" className="vroom-card mt-8 p-5">
         <h2 className="text-xl font-semibold">Completed-sale commissions</h2>
         <p className="mt-1 text-sm text-muted-foreground">
           Commission amounts are calculated by the database from each recorded

@@ -16,7 +16,13 @@ import {
 } from "@/lib/railway-admin.functions";
 import { resolveStaffLoginEmail } from "@/lib/staff-login";
 
-export function PortalAuthControl({ whiteLabel = false }: { whiteLabel?: boolean }) {
+export function PortalAuthControl({
+  whiteLabel = false,
+  signedOutLabel = "Sign in",
+}: {
+  whiteLabel?: boolean;
+  signedOutLabel?: string;
+}) {
   const { data: session } = authClient.useSession();
   const initial = session?.user.email?.trim().charAt(0).toUpperCase() || "U";
   const [open, setOpen] = useState(false);
@@ -157,7 +163,7 @@ export function PortalAuthControl({ whiteLabel = false }: { whiteLabel?: boolean
             </AvatarFallback>
           </Avatar>
         ) : (
-          <span>Sign in</span>
+          <span>{signedOutLabel}</span>
         )}
       </button>
       <Dialog open={open} onOpenChange={setOpen}>

@@ -594,6 +594,61 @@ export function DealerWorkspace({
       yardName={liveDashboard?.yardName}
       logoUrl={liveDashboard?.logoUrl}
       brandColor={liveDashboard?.brandColor}
+      navigation={
+        liveDashboard?.planTier === "enterprise"
+          ? [
+              ...(expectedRole === "OWNER"
+                ? [
+                    {
+                      label: "Overview",
+                      active: section === "overview",
+                      onClick: () => setSection("overview"),
+                    },
+                    {
+                      label: "Staff",
+                      active: section === "staff",
+                      onClick: () => setSection("staff"),
+                    },
+                    {
+                      label: "Settings",
+                      active: section === "settings",
+                      onClick: () => setSection("settings"),
+                    },
+                    {
+                      label: "Billing",
+                      active: section === "billing",
+                      onClick: () => setSection("billing"),
+                    },
+                  ]
+                : []),
+              {
+                label: "Inventory",
+                active: section === "inventory",
+                onClick: () => setSection("inventory"),
+              },
+              {
+                label: "Leads",
+                active: section === "deals",
+                onClick: () => setSection("deals"),
+              },
+              {
+                label: "Buyers",
+                active: section === "buyers",
+                onClick: () => setSection("buyers"),
+              },
+              {
+                label: "Deposits",
+                active: section === "deposits",
+                onClick: () => setSection("deposits"),
+              },
+              {
+                label: "Sales",
+                active: section === "sales",
+                onClick: () => setSection("sales"),
+              },
+            ]
+          : undefined
+      }
       title={
         expectedRole === "OWNER" ? "Owner Workspace" : "Yard Manager Workspace"
       }
@@ -657,7 +712,9 @@ export function DealerWorkspace({
                 }}
               />
             )}
-          <div className="mb-5 flex gap-2 overflow-x-auto border-b pt-2">
+          <div
+            className={`mb-5 gap-2 overflow-x-auto border-b pt-2 ${liveDashboard.planTier === "enterprise" ? "hidden" : "flex"}`}
+          >
             {expectedRole === "OWNER" && (
               <>
                 <button
@@ -777,6 +834,7 @@ export function DealerWorkspace({
             <YardSettings
               stages={liveDashboard.stages}
               depositSettings={liveDashboard.depositSettings}
+              yardName={liveDashboard.yardName}
               customDomain={liveDashboard.customDomain}
               customDomainAllowed={liveDashboard.allowCustomDomain}
               logoUrl={liveDashboard.logoUrl}

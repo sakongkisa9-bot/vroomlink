@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { toast } from "sonner";
-import { uploadYardLogo } from "@/lib/vehicle-images";
+import { DealershipLogoUpload } from "@/components/DealershipLogoUpload";
 import {
   Dialog,
   DialogContent,
@@ -53,37 +53,49 @@ function errorMessage(error: unknown, fallback: string) {
   return error instanceof Error ? error.message : fallback;
 }
 
-function parseJsonArray<T>(
-  value: string,
-  label: string,
-  isItem: (item: unknown) => item is T,
-): T[] {
-  try {
-    const parsed: unknown = JSON.parse(value);
-    if (!Array.isArray(parsed) || !parsed.every(isItem)) throw new Error();
-    return parsed;
-  } catch {
-    throw new Error(`${label} must be a valid JSON array.`);
-  }
+const defaultCustomerReviews: CustomerRecommendation[] = [
+  {
+    name: "Peter Kamau",
+    location: "Nairobi",
+    quote:
+      "The team made my first car purchase easy and transparent. I knew every detail before I collected the car.",
+  },
+  {
+    name: "Wanjiku Njeri",
+    location: "Kiambu",
+    quote:
+      "Great communication, fair pricing, and a smooth NTSA transfer. I would recommend this yard to family.",
+  },
+  {
+    name: "Brian Otieno",
+    location: "Mombasa",
+    quote:
+      "They answered every question, arranged a test drive, and helped me understand my finance options.",
+  },
+];
 
-  function isRecommendation(value: unknown): value is CustomerRecommendation {
-    if (!value || typeof value !== "object") return false;
-    const item = value as Record<string, unknown>;
-    return (
-      typeof item.name === "string" &&
-      typeof item.location === "string" &&
-      typeof item.quote === "string"
-    );
-  }
-
-  function isFaq(value: unknown): value is StorefrontFaq {
-    if (!value || typeof value !== "object") return false;
-    const item = value as Record<string, unknown>;
-    return (
-      typeof item.question === "string" && typeof item.answer === "string"
-    );
-  }
-}
+const defaultFaqs: StorefrontFaq[] = [
+  {
+    question: "Can I apply for asset finance?",
+    answer:
+      "Yes. We can connect you with trusted asset-finance partners and help you prepare the documents required for an application.",
+  },
+  {
+    question: "Do you accept trade-ins?",
+    answer:
+      "Yes. Bring your current vehicle for an inspection and valuation. We can apply the agreed value toward your next purchase.",
+  },
+  {
+    question: "How does NTSA logbook transfer work?",
+    answer:
+      "After payment and document checks, we guide you through the NTSA ownership-transfer process and keep you updated until completion.",
+  },
+  {
+    question: "Can I book a test drive?",
+    answer:
+      "Yes. Contact us through WhatsApp to confirm vehicle availability and arrange a convenient test-drive appointment.",
+  },
+];
 
 function StageToggles({
   isPublic,
@@ -285,6 +297,7 @@ function StageRow({
 export function YardSettings({
   stages,
   depositSettings,
+  yardName,
   customDomain,
   customDomainAllowed,
   logoUrl,
@@ -302,6 +315,7 @@ export function YardSettings({
 }: {
   stages: YardStage[];
   depositSettings: CustomerDepositSettings;
+  yardName: string;
   customDomain: string | null;
   customDomainAllowed: boolean;
   logoUrl: string | null;
@@ -349,6 +363,7 @@ export function YardSettings({
   const [savingDepositSettings, setSavingDepositSettings] = useState(false);
   const [domain, setDomain] = useState(customDomain ?? "");
   const [savingDomain, setSavingDomain] = useState(false);
+  const [brandModalOpen, setBrandModalOpen] = useState(false);
   const [logo, setLogo] = useState(logoUrl ?? "");
   const [color, setColor] = useState(brandColor);
   const [hero, setHero] = useState(heroTagline ?? "");
@@ -357,12 +372,13 @@ export function YardSettings({
   const [terms, setTerms] = useState(dealershipTerms ?? "");
   const [instagram, setInstagram] = useState(instagramUrl ?? "");
   const [tiktok, setTiktok] = useState(tiktokUrl ?? "");
-  const [testimonials, setTestimonials] = useState(
-    JSON.stringify(testimonialsJson, null, 2),
+  const [testimonials, setTestimonials] = useState<CustomerRecommendation[]>(
+    testimonialsJson.length ? testimonialsJson : defaultCustomerReviews,
   );
-  const [faqs, setFaqs] = useState(JSON.stringify(faqsJson, null, 2));
+  const [faqs, setFaqs] = useState<StorefrontFaq[]>(
+    faqsJson.length ? faqsJson : defaultFaqs,
+  );
   const [savingBranding, setSavingBranding] = useState(false);
-  const [uploadingLogo, setUploadingLogo] = useState(false);
 
   useEffect(() => {
     setDepositEnabled(depositSettings.deposit_enabled);
@@ -395,8 +411,10 @@ export function YardSettings({
     setTerms(dealershipTerms ?? "");
     setInstagram(instagramUrl ?? "");
     setTiktok(tiktokUrl ?? "");
-    setTestimonials(JSON.stringify(testimonialsJson, null, 2));
-    setFaqs(JSON.stringify(faqsJson, null, 2));
+    setTestimonials(
+      testimonialsJson.length ? testimonialsJson : defaultCustomerReviews,
+    );
+    setFaqs(faqsJson.length ? faqsJson : defaultFaqs);
   }, [
     logoUrl,
     brandColor,
@@ -518,53 +536,66 @@ export function YardSettings({
           {savingDomain ? "Saving…" : "Save custom domain"}
         </button>
       </form>
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          setSavingBranding(true);
-          let testimonialsJsonValue: CustomerRecommendation[];
-          let faqsJsonValue: StorefrontFaq[];
-          try {
-            testimonialsJsonValue = parseJsonArray(
-              testimonials,
-              "Customer reviews",
-              isRecommendation,
-            );
-            faqsJsonValue = parseJsonArray(faqs, "FAQs", isFaq);
-          } catch (error) {
-            toast.error(errorMessage(error, "Check your JSON fields."));
-            setSavingBranding(false);
-            return;
-          }
-          void saveBranding({
-            data: {
-              logoUrl: logo.trim() || null,
-              brandColor: color,
-              heroTagline: hero.trim() || null,
-              aboutStory: about.trim() || null,
-              physicalAddress: address.trim() || null,
-              dealershipTerms: terms.trim() || null,
-              whatsappPhone,
-              instagramUrl: instagram.trim() || null,
-              tiktokUrl: tiktok.trim() || null,
-              testimonialsJson: testimonialsJsonValue,
-              faqsJson: faqsJsonValue,
-            },
-          })
-            .then(() => {
-              toast.success("Enterprise brand & storefront saved.");
-              onChanged();
-            })
-            .catch((error: unknown) => {
-              console.error("Could not save yard branding", error);
-              toast.error(
-                errorMessage(error, "Could not save the storefront."),
-              );
-            })
-            .finally(() => setSavingBranding(false));
-        }}
-        className="space-y-4 rounded-xl border bg-card p-4"
-      >
+      <section className="rounded-xl border bg-card p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="font-semibold">Brand &amp; Storefront</h3>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Update your logo, colors, reviews, FAQs, and dealership terms.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setBrandModalOpen(true)}
+            disabled={!customDomainAllowed}
+            className="h-10 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            Edit Your Yard Brand &amp; Website
+          </button>
+        </div>
+      </section>
+      <Dialog open={brandModalOpen} onOpenChange={setBrandModalOpen}>
+        <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Brand &amp; Storefront Settings</DialogTitle>
+            <DialogDescription>
+              Update the custom website shown to buyers and staff.
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              setSavingBranding(true);
+              void saveBranding({
+                data: {
+                  logoUrl: logo.trim() || null,
+                  brandColor: color,
+                  heroTagline: hero.trim() || null,
+                  aboutStory: about.trim() || null,
+                  physicalAddress: address.trim() || null,
+                  dealershipTerms: terms.trim() || null,
+                  whatsappPhone,
+                  instagramUrl: instagram.trim() || null,
+                  tiktokUrl: tiktok.trim() || null,
+                  testimonialsJson: testimonials,
+                  faqsJson: faqs,
+                },
+              })
+                .then(() => {
+                  toast.success("Enterprise brand & storefront saved.");
+                  setBrandModalOpen(false);
+                  onChanged();
+                })
+                .catch((error: unknown) => {
+                  console.error("Could not save yard branding", error);
+                  toast.error(
+                    errorMessage(error, "Could not save the storefront."),
+                  );
+                })
+                .finally(() => setSavingBranding(false));
+            }}
+            className="space-y-5"
+          >
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="font-semibold">Enterprise Brand &amp; Storefront</h3>
@@ -579,55 +610,15 @@ export function YardSettings({
             available on every plan; editing is reserved for Enterprise.
           </p>
         </div>
-        <label className="block space-y-1.5 text-sm font-medium">
-          Logo URL (paste or upload)
-          <input
-            type="text"
-            value={logo}
-            onChange={(event) => setLogo(event.target.value)}
+        <div className="space-y-2">
+          <p className="text-sm font-medium">Dealership Logo</p>
+          <DealershipLogoUpload
+            logoUrl={logo || null}
+            yardName={yardName}
+            onChange={setLogo}
             disabled={!customDomainAllowed}
-            maxLength={2048}
-            placeholder="https://example.com/logo.png"
-            className={inputClass}
           />
-        </label>
-        <label className="block space-y-1.5 text-sm font-medium">
-          Upload logo image
-          <input
-            type="file"
-            accept="image/jpeg,image/png,image/webp"
-            disabled={!customDomainAllowed || uploadingLogo}
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              if (!file) return;
-              if (file.size > 10 * 1024 * 1024) {
-                toast.error("Choose an image no larger than 10 MB.");
-                event.target.value = "";
-                return;
-              }
-              setUploadingLogo(true);
-              void uploadYardLogo(file)
-                .then((url) => {
-                  setLogo(url);
-                  toast.success("Logo uploaded. Save branding to apply it.");
-                })
-                .catch((error: unknown) => {
-                  console.error("Could not upload the yard logo", error);
-                  toast.error(
-                    errorMessage(error, "Could not upload the yard logo."),
-                  );
-                })
-                .finally(() => {
-                  setUploadingLogo(false);
-                  event.target.value = "";
-                });
-            }}
-            className="block w-full text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-muted file:px-3 file:py-2 file:text-sm file:font-semibold"
-          />
-          <span className="block text-xs font-normal text-muted-foreground">
-            JPEG, PNG, or WebP up to 10 MB.
-          </span>
-        </label>
+        </div>
         <label className="flex items-center gap-3 text-sm font-medium">
           Brand color
           <input
@@ -713,40 +704,173 @@ export function YardSettings({
             />
           </label>
         </div>
-        <label className="block space-y-1.5 text-sm font-medium">
-          Customer Reviews (JSON)
-          <textarea
-            value={testimonials}
-            onChange={(event) => setTestimonials(event.target.value)}
-            disabled={!customDomainAllowed}
-            rows={10}
-            className={`${inputClass} h-auto py-2 font-mono text-xs`}
-          />
-          <span className="block text-xs font-normal text-muted-foreground">
-            Array of objects with name, location, and quote.
-          </span>
-        </label>
-        <label className="block space-y-1.5 text-sm font-medium">
-          FAQs (JSON)
-          <textarea
-            value={faqs}
-            onChange={(event) => setFaqs(event.target.value)}
-            disabled={!customDomainAllowed}
-            rows={10}
-            className={`${inputClass} h-auto py-2 font-mono text-xs`}
-          />
-          <span className="block text-xs font-normal text-muted-foreground">
-            Array of objects with question and answer.
-          </span>
-        </label>
+        <div className="space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold">Customer Reviews</h3>
+              <p className="text-xs text-muted-foreground">
+                Add the customer stories shown on your website.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                setTestimonials((current) => [
+                  ...current,
+                  { name: "", location: "", quote: "" },
+                ])
+              }
+              className="h-9 rounded-lg border px-3 text-sm font-semibold"
+            >
+              + Add Customer Review
+            </button>
+          </div>
+          {testimonials.map((review, index) => (
+            <div
+              key={index}
+              className="grid gap-3 rounded-xl border bg-slate-50 p-4 sm:grid-cols-2"
+            >
+              <input
+                value={review.name}
+                onChange={(event) =>
+                  setTestimonials((current) =>
+                    current.map((item, itemIndex) =>
+                      itemIndex === index
+                        ? { ...item, name: event.target.value }
+                        : item,
+                    ),
+                  )
+                }
+                placeholder="Name"
+                aria-label={`Review ${index + 1} name`}
+                className={inputClass}
+              />
+              <input
+                value={review.location}
+                onChange={(event) =>
+                  setTestimonials((current) =>
+                    current.map((item, itemIndex) =>
+                      itemIndex === index
+                        ? { ...item, location: event.target.value }
+                        : item,
+                    ),
+                  )
+                }
+                placeholder="City / Location"
+                aria-label={`Review ${index + 1} location`}
+                className={inputClass}
+              />
+              <textarea
+                value={review.quote}
+                onChange={(event) =>
+                  setTestimonials((current) =>
+                    current.map((item, itemIndex) =>
+                      itemIndex === index
+                        ? { ...item, quote: event.target.value }
+                        : item,
+                    ),
+                  )
+                }
+                placeholder="Quote"
+                aria-label={`Review ${index + 1} quote`}
+                rows={3}
+                className={`${inputClass} h-auto py-2 sm:col-span-2`}
+              />
+              <button
+                type="button"
+                onClick={() =>
+                  setTestimonials((current) =>
+                    current.filter((_, itemIndex) => itemIndex !== index),
+                  )
+                }
+                className="justify-self-start text-sm font-semibold text-red-700"
+              >
+                Remove review
+              </button>
+            </div>
+          ))}
+        </div>
+        <div className="space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold">Frequently Asked Questions</h3>
+              <p className="text-xs text-muted-foreground">
+                Answer the common questions buyers ask.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                setFaqs((current) => [
+                  ...current,
+                  { question: "", answer: "" },
+                ])
+              }
+              className="h-9 rounded-lg border px-3 text-sm font-semibold"
+            >
+              + Add FAQ
+            </button>
+          </div>
+          {faqs.map((faq, index) => (
+            <div
+              key={index}
+              className="grid gap-3 rounded-xl border bg-slate-50 p-4"
+            >
+              <input
+                value={faq.question}
+                onChange={(event) =>
+                  setFaqs((current) =>
+                    current.map((item, itemIndex) =>
+                      itemIndex === index
+                        ? { ...item, question: event.target.value }
+                        : item,
+                    ),
+                  )
+                }
+                placeholder="Question"
+                aria-label={`FAQ ${index + 1} question`}
+                className={inputClass}
+              />
+              <textarea
+                value={faq.answer}
+                onChange={(event) =>
+                  setFaqs((current) =>
+                    current.map((item, itemIndex) =>
+                      itemIndex === index
+                        ? { ...item, answer: event.target.value }
+                        : item,
+                    ),
+                  )
+                }
+                placeholder="Answer"
+                aria-label={`FAQ ${index + 1} answer`}
+                rows={3}
+                className={`${inputClass} h-auto py-2`}
+              />
+              <button
+                type="button"
+                onClick={() =>
+                  setFaqs((current) =>
+                    current.filter((_, itemIndex) => itemIndex !== index),
+                  )
+                }
+                className="justify-self-start text-sm font-semibold text-red-700"
+              >
+                Remove FAQ
+              </button>
+            </div>
+          ))}
+        </div>
         <button
           type="submit"
-          disabled={!customDomainAllowed || savingBranding || uploadingLogo}
+          disabled={!customDomainAllowed || savingBranding}
           className="h-10 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
         >
           {savingBranding ? "Saving…" : "Save brand & storefront"}
         </button>
       </form>
+        </DialogContent>
+      </Dialog>
       <form
         onSubmit={(event) => void saveDepositForm(event)}
         className="space-y-4 rounded-xl border bg-card p-4"

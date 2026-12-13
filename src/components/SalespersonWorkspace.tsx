@@ -369,6 +369,27 @@ export function SalespersonWorkspace({
       yardName={dashboard?.yardName}
       logoUrl={dashboard?.logoUrl}
       brandColor={dashboard?.brandColor}
+      navigation={
+        dashboard?.planTier === "enterprise"
+          ? [
+              {
+                label: "Inventory",
+                active: tab === "stock",
+                onClick: () => setTab("stock"),
+              },
+              {
+                label: "Leads",
+                active: tab === "deals",
+                onClick: () => setTab("deals"),
+              },
+              {
+                label: "Sales",
+                active: tab === "sales",
+                onClick: () => setTab("sales"),
+              },
+            ]
+          : undefined
+      }
       title="Salesperson Workspace"
       description="Browse stock, share cars with buyers, submit deals for manager approval and track your commission."
     >

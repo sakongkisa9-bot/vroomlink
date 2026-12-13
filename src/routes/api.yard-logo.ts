@@ -69,7 +69,7 @@ async function uploadYardLogoHandler({ request }: { request: Request }) {
           from dealers d
           join workers w on w.dealer_id = d.id
           where w.auth_user_id = ${session.user.id}
-            and w.workspace_role = 'OWNER'
+            and w.workspace_role in ('OWNER', 'YARD_MANAGER')
             and w.is_active
             and d.is_active
             and coalesce(d.scheduled_plan_tier, d.plan_tier) = 'enterprise'
@@ -97,7 +97,10 @@ async function uploadYardLogoHandler({ request }: { request: Request }) {
       error.message === "NO_ENTERPRISE_OWNER_ACCESS"
     )
       return json(
-        { error: "An active Enterprise yard owner account is required." },
+        {
+          error:
+            "An active Enterprise yard owner or manager account is required.",
+        },
         403,
       );
     console.error("Yard logo upload failed", error);

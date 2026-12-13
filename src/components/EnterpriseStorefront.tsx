@@ -4,6 +4,8 @@ import {
   useState,
   type CSSProperties,
 } from "react";
+import { useRouteContext } from "@tanstack/react-router";
+import { useServerFn } from "@tanstack/react-start";
 import {
   ChevronDown,
   Instagram,
@@ -13,6 +15,9 @@ import {
   Sparkles,
 } from "lucide-react";
 import { YardLogo } from "@/components/YardLogo";
+import { PortalAuthControl } from "@/components/PortalAuthControl";
+import { authClient } from "@/integrations/auth-client";
+import { resolveAuthenticatedPortalAccess } from "@/lib/railway-admin.functions";
 import type { PublicVehicle, PublicYard } from "@/lib/catalog.types";
 import { formatKsh, formatKenyaWhatsAppNumber } from "@/lib/format";
 
@@ -67,6 +72,12 @@ export function EnterpriseStorefront({
   yard,
   vehicles,
 }: EnterpriseStorefrontProps) {
+  const { data: session } = authClient.useSession();
+  const { customDomainYard } = useRouteContext({ from: "__root__" });
+  const resolveAccess = useServerFn(resolveAuthenticatedPortalAccess);
+  const [workspaceRole, setWorkspaceRole] = useState<
+    "owner" | "manager" | "sales" | "broker" | null
+  >(null);
   const [query, setQuery] = useState("");
   const [minPrice, setMinPrice] = useState("");
   const [maxPrice, setMaxPrice] = useState("");
@@ -75,6 +86,39 @@ export function EnterpriseStorefront({
   const [bodyType, setBodyType] = useState("All");
   const [fuel, setFuel] = useState("All");
   const [drive, setDrive] = useState("All");
+
+  useEffect(() => {
+    if (!session) {
+      setWorkspaceRole(null);
+      return;
+    }
+    let active = true;
+    resolveAccess()
+      .then((access) => {
+        if (!active) return;
+        const yardAccess = access.yards.find(
+          (item) => item.slug === yard.slug,
+        );
+        setWorkspaceRole(
+          yardAccess
+            ? {
+                OWNER: "owner",
+                YARD_MANAGER: "manager",
+                SALESPERSON: "sales",
+                BROKER: "broker",
+              }[yardAccess.role]
+            : null,
+        );
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        console.error("Could not resolve storefront workspace access", error);
+        setWorkspaceRole(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [resolveAccess, session, yard.slug]);
 
   useEffect(() => {
     const title = `${yard.name} — Cars for Sale in ${yard.location || "Kenya"}`;
@@ -178,12 +222,31 @@ export function EnterpriseStorefront({
               {yard.name}
             </span>
           </a>
-          <a
-            href="#inventory"
-            className="rounded-full border border-slate-300 px-4 py-2 text-sm font-semibold transition hover:border-[var(--brand-primary)] hover:text-[var(--brand-primary)]"
-          >
-            Browse cars
-          </a>
+          <div className="flex items-center gap-2">
+            <a
+              href="#inventory"
+              className="rounded-full border border-slate-300 px-4 py-2 text-sm font-semibold transition hover:border-[var(--brand-primary)] hover:text-[var(--brand-primary)]"
+            >
+              Browse cars
+            </a>
+            {workspaceRole ? (
+              <a
+                href={
+                  customDomainYard?.slug === yard.slug
+                    ? `/${workspaceRole}`
+                    : `/y/${encodeURIComponent(yard.slug)}/${workspaceRole}`
+                }
+                className="rounded-full bg-[var(--brand-primary)] px-4 py-2 text-sm font-semibold text-slate-950"
+              >
+                My Workspace
+              </a>
+            ) : (
+              <PortalAuthControl
+                whiteLabel
+                signedOutLabel="Staff Sign In"
+              />
+            )}
+          </div>
         </div>
       </nav>
 

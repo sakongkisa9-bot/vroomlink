@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
+import { DealershipLogoUpload } from "@/components/DealershipLogoUpload";
 import { completeEnterpriseSetup } from "@/lib/railway-admin.functions";
 
 const inputClass =
@@ -108,16 +109,16 @@ export function EnterpriseSetupWizard({
       <form onSubmit={(event) => void submit(event)} className="space-y-5 p-5">
         {step === 0 && (
           <div className="grid gap-4 sm:grid-cols-2">
-            <label className="block space-y-1.5 text-sm font-semibold text-slate-800">
-              Logo URL
-              <input
-                value={logo}
-                onChange={(event) => setLogo(event.target.value)}
-                maxLength={2048}
-                placeholder="https://example.com/logo.png"
-                className={inputClass}
+            <div className="space-y-2 sm:col-span-2">
+              <p className="text-sm font-semibold text-slate-800">
+                Dealership Logo
+              </p>
+              <DealershipLogoUpload
+                logoUrl={logo || null}
+                yardName={yardName}
+                onChange={setLogo}
               />
-            </label>
+            </div>
             <label className="flex items-center gap-3 text-sm font-semibold text-slate-800">
               Brand Color
               <input

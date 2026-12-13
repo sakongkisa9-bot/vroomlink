@@ -7,7 +7,7 @@ import {
 import { Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { onMessage } from "firebase/messaging";
-import { Bell } from "lucide-react";
+import { Bell, Menu, X } from "lucide-react";
 import { toast } from "sonner";
 import { SiteHeader } from "@/components/SiteHeader";
 import {
@@ -27,6 +27,13 @@ type PortalShellProps = {
   yardName?: string;
   logoUrl?: string | null;
   brandColor?: string;
+  navigation?: PortalNavigationItem[];
+};
+
+export type PortalNavigationItem = {
+  label: string;
+  active?: boolean;
+  onClick: () => void;
 };
 
 type PushAlertsButtonProps = {
@@ -165,7 +172,9 @@ export function PortalShell({
   yardName,
   logoUrl,
   brandColor = "#14b8a6",
+  navigation = [],
 }: PortalShellProps) {
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   useEffect(() => {
     let unsubscribe = () => {};
 
@@ -211,6 +220,26 @@ export function PortalShell({
     enterprise && yardSlug && yardName
       ? { slug: yardSlug, name: yardName, logoUrl: logoUrl ?? null }
       : undefined;
+  const navigationList = (
+    <nav className="space-y-1">
+      {navigation.map((item) => (
+        <button
+          key={item.label}
+          type="button"
+          onClick={() => {
+            item.onClick();
+            setMobileMenuOpen(false);
+          }}
+          style={
+            item.active ? { backgroundColor: brandColor } : undefined
+          }
+          className={`w-full rounded-lg px-3 py-2.5 text-left text-sm font-semibold transition ${item.active ? "bg-slate-900 text-white" : "text-slate-700 hover:bg-slate-100"}`}
+        >
+          {item.label}
+        </button>
+      ))}
+    </nav>
+  );
 
   return (
     <div
@@ -222,7 +251,26 @@ export function PortalShell({
       }
     >
       <SiteHeader whiteLabelYard={whiteLabelYard} />
-      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+      <div className={enterprise ? "md:flex" : ""}>
+        {enterprise && navigation.length > 0 && (
+          <aside className="hidden min-h-[calc(100vh-4rem)] w-64 shrink-0 border-r border-slate-200 bg-white px-4 py-6 md:flex md:flex-col">
+            <p className="mb-4 px-3 text-xs font-bold uppercase tracking-[0.16em] text-slate-400">
+              Workspace
+            </p>
+            {navigationList}
+          </aside>
+        )}
+        <main className="mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+          {enterprise && navigation.length > 0 && (
+            <button
+              type="button"
+              aria-label="Open workspace navigation"
+              onClick={() => setMobileMenuOpen(true)}
+              className="mb-5 inline-flex h-11 w-11 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-900 shadow-sm md:hidden"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+          )}
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <div>
             {yardSlug ? (
@@ -249,7 +297,39 @@ export function PortalShell({
           </div>
         </div>
         {children}
-      </main>
+        </main>
+      </div>
+      {enterprise && navigation.length > 0 && (
+        <div
+          className={`fixed inset-0 z-50 md:hidden ${mobileMenuOpen ? "pointer-events-auto" : "pointer-events-none"}`}
+          aria-hidden={!mobileMenuOpen}
+        >
+          <button
+            type="button"
+            aria-label="Close workspace navigation"
+            onClick={() => setMobileMenuOpen(false)}
+            className={`absolute inset-0 bg-slate-950/40 transition-opacity ${mobileMenuOpen ? "opacity-100" : "opacity-0"}`}
+          />
+          <aside
+            className={`absolute inset-y-0 left-0 w-72 bg-white p-5 shadow-xl transition-transform ${mobileMenuOpen ? "translate-x-0" : "-translate-x-full"}`}
+          >
+            <div className="mb-6 flex items-center justify-between">
+              <p className="text-sm font-bold uppercase tracking-[0.16em] text-slate-500">
+                Workspace
+              </p>
+              <button
+                type="button"
+                aria-label="Close workspace navigation"
+                onClick={() => setMobileMenuOpen(false)}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 text-slate-900"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            {navigationList}
+          </aside>
+        </div>
+      )}
     </div>
   );
 }
