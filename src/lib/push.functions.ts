@@ -45,8 +45,8 @@ export const savePushToken = createServerFn({ method: "POST" })
             ${data.token},
             now()
           )
-          on conflict (user_id, yard_id) do update
-          set token = excluded.token, updated_at = now()
+          on conflict (user_id, token) do update
+          set yard_id = excluded.yard_id, updated_at = now()
         `;
       },
     );

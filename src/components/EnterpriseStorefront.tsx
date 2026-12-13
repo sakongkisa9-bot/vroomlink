@@ -30,6 +30,8 @@ type EnterpriseStorefrontProps = {
   vehicles: PublicVehicle[];
   referral?: string;
   brokerPhone?: string | null;
+  onRegister: () => void;
+  onGarage: () => void;
 };
 
 type FilterSelectProps = {
@@ -79,6 +81,8 @@ export function EnterpriseStorefront({
   vehicles,
   referral,
   brokerPhone,
+  onRegister,
+  onGarage,
 }: EnterpriseStorefrontProps) {
   const { data: session } = authClient.useSession();
   const { customDomainYard } = useRouteContext({ from: "__root__" });
@@ -308,6 +312,20 @@ export function EnterpriseStorefront({
             </span>
           </a>
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onGarage}
+              className="rounded-full border border-slate-300 px-4 py-2 text-sm font-semibold transition hover:border-[var(--brand-primary)] hover:text-[var(--brand-primary)]"
+            >
+              My Requests / Garage
+            </button>
+            <button
+              type="button"
+              onClick={onRegister}
+              className="rounded-full bg-[var(--brand-primary)] px-4 py-2 text-sm font-bold text-slate-950"
+            >
+              Register as a Buyer
+            </button>
             <a
               href="#inventory"
               className="rounded-full border border-slate-300 px-4 py-2 text-sm font-semibold transition hover:border-[var(--brand-primary)] hover:text-[var(--brand-primary)]"
@@ -383,6 +401,13 @@ export function EnterpriseStorefront({
                   Talk to our team
                 </a>
               )}
+              <button
+                type="button"
+                onClick={onRegister}
+                className="enterprise-lift rounded-full border border-white/30 px-6 py-3 font-semibold text-white"
+              >
+                Register as a Buyer
+              </button>
             </div>
           </div>
           <div className="enterprise-enter enterprise-enter-delay rounded-[2rem] border border-white/15 bg-white/10 p-8 text-white backdrop-blur">
@@ -611,6 +636,22 @@ export function EnterpriseStorefront({
               {yard.dealership_terms ??
                 "Vehicle availability, pricing, and finance terms are confirmed before purchase. Personal details are used only to respond to your enquiry and arrange your vehicle."}
             </p>
+            <div className="mt-5 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={onRegister}
+                className="rounded-full bg-[var(--brand-primary)] px-5 py-2 text-sm font-bold text-slate-950"
+              >
+                Register as a Buyer
+              </button>
+              <button
+                type="button"
+                onClick={onGarage}
+                className="rounded-full border border-slate-600 px-5 py-2 text-sm font-semibold text-white"
+              >
+                My Requests / Garage
+              </button>
+            </div>
           </div>
         </div>
       </footer>
@@ -692,6 +733,7 @@ export function EnterpriseStorefront({
           yard={yard}
           referral={referral}
           brokerPhone={brokerPhone}
+          onRegister={onRegister}
           onClose={() => setSelectedVehicle(null)}
         />
       )}

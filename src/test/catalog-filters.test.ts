@@ -22,6 +22,10 @@ const car = (p: Partial<PublicVehicle>): PublicVehicle => ({
   images: [],
   video_url: null,
   description: null,
+  condition_grade: null,
+  accident_history: null,
+  service_history: null,
+  inspection_notes: null,
   yard: null,
   ...p,
 });

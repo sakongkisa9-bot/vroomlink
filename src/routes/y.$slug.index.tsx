@@ -22,6 +22,7 @@ import {
   recordPublicBrokerReferralActivity,
   registerPublicYardBuyer,
   submitCustomerDepositProof,
+  saveBuyerPushToken,
 } from "@/lib/catalog.functions";
 import type { PublicVehicle, PublicYard } from "@/lib/catalog.types";
 import { formatKsh, formatKenyaWhatsAppNumber } from "@/lib/format";
@@ -30,6 +31,8 @@ import { YardQrCodeButton } from "@/components/YardQrCodeButton";
 import { VehiclePhotoGallery } from "@/components/VehiclePhotoGallery";
 import { VehicleWalkaroundVideo } from "@/components/VehicleWalkaroundVideo";
 import { EnterpriseStorefront } from "@/components/EnterpriseStorefront";
+import { BuyerGarageDialog } from "@/components/BuyerGarageDialog";
+import { enablePushNotifications } from "@/lib/push-notifications";
 import {
   Dialog,
   DialogContent,
@@ -109,6 +112,7 @@ function PublicYardShowroom() {
   );
   const [selected, setSelected] = useState<PublicVehicle | null>(null);
   const [buyerRegistrationOpen, setBuyerRegistrationOpen] = useState(false);
+  const [buyerGarageOpen, setBuyerGarageOpen] = useState(false);
   const [persistedReferral, setPersistedReferral] = useState<string>();
   const [brokerPhone, setBrokerPhone] = useState<string | null>(null);
   const [brokerPhoneLoading, setBrokerPhoneLoading] = useState(false);
@@ -230,12 +234,27 @@ function PublicYardShowroom() {
 
   if (yard.plan_tier === "enterprise") {
     return (
-      <EnterpriseStorefront
-        yard={yard}
-        vehicles={vehicles}
-        referral={referral}
-        brokerPhone={brokerPhone}
-      />
+      <>
+        <EnterpriseStorefront
+          yard={yard}
+          vehicles={vehicles}
+          referral={referral}
+          brokerPhone={brokerPhone}
+          onRegister={() => setBuyerRegistrationOpen(true)}
+          onGarage={() => setBuyerGarageOpen(true)}
+        />
+        <BuyerRegistrationDialog
+          yardSlug={slug}
+          vehicles={vehicles}
+          open={buyerRegistrationOpen}
+          onOpenChange={setBuyerRegistrationOpen}
+        />
+        <BuyerGarageDialog
+          yardSlug={slug}
+          open={buyerGarageOpen}
+          onOpenChange={setBuyerGarageOpen}
+        />
+      </>
     );
   }
 
@@ -277,6 +296,13 @@ function PublicYardShowroom() {
             </div>
           </div>
           <div className="flex flex-wrap justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setBuyerGarageOpen(true)}
+              className="h-10 rounded-lg border border-white/20 px-4 text-sm font-semibold text-slate-200 hover:bg-white/10"
+            >
+              My Requests / Garage
+            </button>
             <button
               type="button"
               onClick={() => setBuyerRegistrationOpen(true)}
@@ -379,6 +405,7 @@ function PublicYardShowroom() {
           referral={referral}
           brokerPhone={brokerPhone}
           brokerPhoneLoading={brokerPhoneLoading}
+          onRegister={() => setBuyerRegistrationOpen(true)}
           onOpenChange={(open) => !open && setSelected(null)}
         />
       )}
@@ -388,6 +415,33 @@ function PublicYardShowroom() {
         open={buyerRegistrationOpen}
         onOpenChange={setBuyerRegistrationOpen}
       />
+      <BuyerGarageDialog
+        yardSlug={slug}
+        open={buyerGarageOpen}
+        onOpenChange={setBuyerGarageOpen}
+      />
+      <footer className="border-t border-white/10 bg-[#091113] px-5 py-8 text-center">
+        <p className="text-sm text-slate-400">
+          Register once to keep your buyer status, viewing requests, and
+          deposits together.
+        </p>
+        <div className="mt-4 flex flex-wrap justify-center gap-2">
+          <button
+            type="button"
+            onClick={() => setBuyerRegistrationOpen(true)}
+            className="h-10 rounded-lg bg-teal-300 px-5 text-sm font-bold text-[#092d32]"
+          >
+            Register as a Buyer
+          </button>
+          <button
+            type="button"
+            onClick={() => setBuyerGarageOpen(true)}
+            className="h-10 rounded-lg border border-white/20 px-5 text-sm font-semibold"
+          >
+            My Requests / Garage
+          </button>
+        </div>
+      </footer>
     </div>
   );
 }
@@ -608,6 +662,7 @@ function ShowroomVehicleDialog({
   referral,
   brokerPhone,
   brokerPhoneLoading,
+  onRegister,
   onOpenChange,
 }: {
   vehicle: PublicVehicle;
@@ -615,15 +670,18 @@ function ShowroomVehicleDialog({
   referral?: string | undefined;
   brokerPhone: string | null;
   brokerPhoneLoading: boolean;
+  onRegister: () => void;
   onOpenChange: (open: boolean) => void;
 }) {
   const submitBooking = useServerFn(createBookingDeposit);
+  const saveBuyerPush = useServerFn(saveBuyerPushToken);
   const submitDepositProof = useServerFn(submitCustomerDepositProof);
   const [busy, setBusy] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [depositOpen, setDepositOpen] = useState(false);
   const [depositBusy, setDepositBusy] = useState(false);
   const [depositSubmitted, setDepositSubmitted] = useState(false);
+  const [pushEnabled, setPushEnabled] = useState(false);
   const recordReferralActivity = useServerFn(
     recordPublicBrokerReferralActivity,
   );
@@ -666,13 +724,31 @@ function ShowroomVehicleDialog({
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
+    const customerPhone = String(form.get("phone"));
     setBusy(true);
     try {
+      if (pushEnabled) {
+        try {
+          await enablePushNotifications(yard.slug, async (_yardId, token) => {
+            await saveBuyerPush({
+              data: { phone: customerPhone, token },
+            });
+          });
+        } catch (error) {
+          toast.error(
+            error instanceof Error
+              ? `${error.message} Your viewing request will still be submitted.`
+              : "Push alerts were not enabled. Your viewing request will still be submitted.",
+          );
+        }
+      }
       await submitBooking({
         data: {
           vehicleId: vehicle.id,
           customerName: String(form.get("name")),
-          customerPhone: String(form.get("phone")),
+          customerPhone,
+          customerEmail:
+            String(form.get("email") ?? "").trim() || undefined,
           preferredDate: String(form.get("date") || "") || undefined,
           note: String(form.get("note") || "") || undefined,
           ref:
@@ -811,6 +887,12 @@ function ShowroomVehicleDialog({
                     className="h-10 w-full border border-white/10 bg-white/[0.05] px-3 text-sm outline-none"
                   />
                   <input
+                    name="email"
+                    type="email"
+                    placeholder="Email for viewing updates (optional)"
+                    className="h-10 w-full border border-white/10 bg-white/[0.05] px-3 text-sm outline-none"
+                  />
+                  <input
                     name="date"
                     type="date"
                     className="h-10 w-full border border-white/10 bg-white/[0.05] px-3 text-sm outline-none"
@@ -821,6 +903,16 @@ function ShowroomVehicleDialog({
                     placeholder="Preferred date or note"
                     className="min-h-20 w-full border border-white/10 bg-white/[0.05] px-3 py-2 text-sm outline-none"
                   />
+                  <label className="flex items-center gap-2 text-xs text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={pushEnabled}
+                      onChange={(event) =>
+                        setPushEnabled(event.target.checked)
+                      }
+                    />
+                    Send viewing updates to this browser
+                  </label>
                   {canAcceptDeposit && vehicle.is_available && (
                     <div className="grid grid-cols-2 gap-2">
                       <button
@@ -874,6 +966,13 @@ function ShowroomVehicleDialog({
                     className="h-11 w-full border border-teal-300/40 font-bold text-teal-200 disabled:opacity-50"
                   >
                     {busy ? "Submitting…" : "Book Viewing / Request Callback"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onRegister}
+                    className="h-10 w-full rounded-lg border border-teal-300/60 text-sm font-semibold text-teal-200"
+                  >
+                    Register as a Buyer
                   </button>
                 </form>
               )}

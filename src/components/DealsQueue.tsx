@@ -9,7 +9,10 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import type { getDealerDashboard } from "@/lib/railway-admin.functions";
-import { reviewVehicleDeal } from "@/lib/railway-admin.functions";
+import {
+  reviewVehicleDeal,
+  reviewViewingRequest,
+} from "@/lib/railway-admin.functions";
 import {
   DEAL_STATUS_LABEL,
   DEAL_STATUS_STYLE,
@@ -19,6 +22,9 @@ import {
 import { formatKsh } from "@/lib/format";
 
 type Deal = Awaited<ReturnType<typeof getDealerDashboard>>["deals"][number];
+type ViewingRequest = Awaited<
+  ReturnType<typeof getDealerDashboard>
+>["viewingRequests"][number];
 
 function StatusPill({ status }: { status: Deal["status"] }) {
   return (
@@ -33,17 +39,26 @@ function StatusPill({ status }: { status: Deal["status"] }) {
 /** Broker leads and salesperson deals awaiting an owner or manager decision. */
 export function DealsQueue({
   deals,
+  viewingRequests,
   onChanged,
 }: {
   deals: Deal[];
+  viewingRequests: ViewingRequest[];
   onChanged: () => void;
 }) {
   const review = useServerFn(reviewVehicleDeal);
+  const reviewViewing = useServerFn(reviewViewingRequest);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [rejecting, setRejecting] = useState<Deal | null>(null);
   const [reason, setReason] = useState("");
   const [completingLead, setCompletingLead] = useState<Deal | null>(null);
   const [completionPrice, setCompletionPrice] = useState("");
+  const [viewingDecision, setViewingDecision] = useState<{
+    request: ViewingRequest;
+    action: "accept" | "reject";
+  } | null>(null);
+  const [viewingNote, setViewingNote] = useState("");
+  const [busyViewingId, setBusyViewingId] = useState<string | null>(null);
   const open = deals.filter((deal) => isOpenDeal(deal.status));
   const decided = deals.filter((deal) => !isOpenDeal(deal.status)).slice(0, 15);
 
@@ -85,11 +100,127 @@ export function DealsQueue({
     }
   }
 
+  async function actViewing(
+    request: ViewingRequest,
+    action: "accept" | "reject",
+  ) {
+    setBusyViewingId(request.id);
+    try {
+      await reviewViewing({
+        data: {
+          requestId: request.id,
+          action,
+          confirmedNote: viewingNote.trim() || undefined,
+        },
+      });
+      toast.success(
+        action === "accept"
+          ? "Viewing accepted. The buyer has been notified."
+          : "Viewing request declined / reschedule requested.",
+      );
+      setViewingDecision(null);
+      setViewingNote("");
+      onChanged();
+    } catch (error) {
+      console.error("Could not review viewing request", error);
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Could not update the viewing request.",
+      );
+    } finally {
+      setBusyViewingId(null);
+    }
+  }
+
   return (
     <div className="space-y-6">
       <section>
+        <h2 className="text-xl font-semibold">Viewing requests</h2>
+        <p className="text-sm text-muted-foreground">
+          Accept a viewing with an optional confirmed date/time, or decline and
+          ask the buyer to reschedule.
+        </p>
+        <div className="mt-4 grid gap-4 lg:grid-cols-2">
+          {viewingRequests.map((request) => (
+            <article
+              key={request.id}
+              className="space-y-3 rounded-2xl border bg-card p-4 shadow-sm"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="font-semibold">
+                    {request.year} {request.brand} {request.model}
+                  </h3>
+                  <p className="text-xs text-muted-foreground">
+                    {request.customer_name} · {request.customer_phone}
+                  </p>
+                </div>
+                <span
+                  className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
+                    request.status === "accepted"
+                      ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+                      : request.status === "rejected"
+                        ? "bg-destructive/15 text-destructive"
+                        : "bg-amber-500/15 text-amber-700 dark:text-amber-400"
+                  }`}
+                >
+                  {request.status === "accepted"
+                    ? "Viewing Accepted"
+                    : request.status === "rejected"
+                      ? "Declined"
+                      : "Pending"}
+                </span>
+              </div>
+              {request.preferred_date && (
+                <p className="text-sm">
+                  Preferred date: {request.preferred_date}
+                </p>
+              )}
+              {request.note && (
+                <p className="text-sm text-muted-foreground">
+                  Buyer note: {request.note}
+                </p>
+              )}
+              {request.confirmed_note && (
+                <p className="rounded-lg bg-emerald-500/10 p-2 text-sm">
+                  Confirmed: {request.confirmed_note}
+                </p>
+              )}
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={busyViewingId === request.id}
+                  onClick={() =>
+                    setViewingDecision({ request, action: "accept" })
+                  }
+                  className="h-9 rounded-lg bg-primary px-3 text-sm font-semibold text-primary-foreground disabled:opacity-50"
+                >
+                  Accept Viewing
+                </button>
+                <button
+                  type="button"
+                  disabled={busyViewingId === request.id}
+                  onClick={() =>
+                    setViewingDecision({ request, action: "reject" })
+                  }
+                  className="h-9 rounded-lg border px-3 text-sm font-semibold text-destructive hover:bg-destructive/10 disabled:opacity-50"
+                >
+                  Reject / Reschedule
+                </button>
+              </div>
+            </article>
+          ))}
+          {viewingRequests.length === 0 && (
+            <p className="col-span-full rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground">
+              No viewing requests have been submitted.
+            </p>
+          )}
+        </div>
+      </section>
+      <section>
         <h2 className="text-xl font-semibold">
-          Incoming Leads &amp; Pending Deals
+          Incoming Leads, Viewing Requests &amp; Pending Deals
         </h2>
         <p className="text-sm text-muted-foreground">
           Broker leads and salesperson deals appear here together. Update their
@@ -268,6 +399,58 @@ export function DealsQueue({
         </section>
       )}
 
+      <Dialog
+        open={viewingDecision !== null}
+        onOpenChange={(next) => {
+          if (!next) {
+            setViewingDecision(null);
+            setViewingNote("");
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              {viewingDecision?.action === "accept"
+                ? "Accept viewing request?"
+                : "Decline / reschedule viewing?"}
+            </DialogTitle>
+            <DialogDescription>
+              {viewingDecision
+                ? `${viewingDecision.request.customer_name} requested ${viewingDecision.request.year} ${viewingDecision.request.brand} ${viewingDecision.request.model}.`
+                : ""}
+            </DialogDescription>
+          </DialogHeader>
+          <label className="space-y-1.5 text-sm font-medium">
+            Confirmed date/time or reschedule note (optional)
+            <textarea
+              value={viewingNote}
+              onChange={(event) => setViewingNote(event.target.value)}
+              maxLength={500}
+              className="min-h-20 w-full rounded-lg border bg-background px-3 py-2 font-normal"
+            />
+          </label>
+          <button
+            type="button"
+            disabled={busyViewingId !== null}
+            onClick={() =>
+              viewingDecision &&
+              void actViewing(viewingDecision.request, viewingDecision.action)
+            }
+            className={`h-10 rounded-lg px-4 text-sm font-semibold disabled:opacity-50 ${
+              viewingDecision?.action === "accept"
+                ? "bg-primary text-primary-foreground"
+                : "bg-destructive text-destructive-foreground"
+            }`}
+          >
+            {busyViewingId
+              ? "Updating…"
+              : viewingDecision?.action === "accept"
+                ? "Accept Viewing"
+                : "Reject / Reschedule"}
+          </button>
+        </DialogContent>
+      </Dialog>
       <Dialog
         open={rejecting !== null}
         onOpenChange={(next) => {

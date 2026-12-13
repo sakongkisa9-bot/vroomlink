@@ -6,26 +6,31 @@ import { toast } from "sonner";
 import { BuyerRatingPrompt } from "@/components/BuyerRatingPrompt";
 import {
   createBookingDeposit,
+  saveBuyerPushToken,
   recordPublicBrokerReferralActivity,
   submitCustomerDepositProof,
 } from "@/lib/catalog.functions";
 import type { PublicVehicle, PublicYard } from "@/lib/catalog.types";
 import { formatKsh, formatKenyaWhatsAppNumber } from "@/lib/format";
+import { enablePushNotifications } from "@/lib/push-notifications";
 
 export function EnterpriseVehicleDetailModal({
   vehicle,
   yard,
   referral,
   brokerPhone,
+  onRegister,
   onClose,
 }: {
   vehicle: PublicVehicle;
   yard: PublicYard;
   referral?: string;
   brokerPhone?: string | null;
+  onRegister: () => void;
   onClose: () => void;
 }) {
   const submitViewing = useServerFn(createBookingDeposit);
+  const saveBuyerPush = useServerFn(saveBuyerPushToken);
   const submitDeposit = useServerFn(submitCustomerDepositProof);
   const recordReferral = useServerFn(recordPublicBrokerReferralActivity);
   const [photoIndex, setPhotoIndex] = useState(0);
@@ -35,6 +40,7 @@ export function EnterpriseVehicleDetailModal({
   const [viewingSubmitted, setViewingSubmitted] = useState(false);
   const [depositSubmitted, setDepositSubmitted] = useState(false);
   const [depositBuyerName, setDepositBuyerName] = useState("");
+  const [pushEnabled, setPushEnabled] = useState(false);
   const images = vehicle.images.length ? vehicle.images : ["/cars/prado.jpg"];
   const title = `${vehicle.year} ${vehicle.make} ${vehicle.model}`;
   const whatsappNumber =
@@ -95,13 +101,31 @@ export function EnterpriseVehicleDetailModal({
   async function bookViewing(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
+    const customerPhone = String(form.get("phone"));
     setBusy(true);
     try {
+      if (pushEnabled) {
+        try {
+          await enablePushNotifications(yard.slug, async (_yardId, token) => {
+            await saveBuyerPush({
+              data: { phone: customerPhone, token },
+            });
+          });
+        } catch (error) {
+          toast.error(
+            error instanceof Error
+              ? `${error.message} Your viewing request will still be submitted.`
+              : "Push alerts were not enabled. Your viewing request will still be submitted.",
+          );
+        }
+      }
       await submitViewing({
         data: {
           vehicleId: vehicle.id,
           customerName: String(form.get("name")),
-          customerPhone: String(form.get("phone")),
+          customerPhone,
+          customerEmail:
+            String(form.get("email") ?? "").trim() || undefined,
           preferredDate: String(form.get("date") || "") || undefined,
           note: String(form.get("note") || "") || undefined,
           ref:
@@ -166,6 +190,13 @@ export function EnterpriseVehicleDetailModal({
     ["Drive", vehicle.drive ?? "—"],
     ["Color", vehicle.color ?? "—"],
   ];
+  const inspectionDetails = [
+    ["Condition grade", vehicle.condition_grade],
+    ["Accident history", vehicle.accident_history],
+    ["Service history", vehicle.service_history],
+    ["Inspection notes", vehicle.inspection_notes],
+    ["Description", vehicle.description],
+  ].filter((entry): entry is [string, string] => Boolean(entry[1]?.trim()));
 
   return (
     <div
@@ -178,7 +209,7 @@ export function EnterpriseVehicleDetailModal({
         aria-modal="true"
         aria-label={`${title} details`}
         onClick={(event) => event.stopPropagation()}
-        className="relative max-h-[94vh] max-w-[95vw] w-full overflow-x-hidden overflow-y-auto rounded-t-[2rem] bg-white shadow-2xl sm:rounded-[2rem]"
+        className="relative max-h-[94vh] w-[calc(100vw-1.5rem)] max-w-2xl mx-auto overflow-hidden box-border overflow-y-auto rounded-t-[2rem] bg-white shadow-2xl sm:rounded-[2rem]"
         style={
           {
             "--brand-primary": yard.brand_color ?? "#14b8a6",
@@ -193,10 +224,10 @@ export function EnterpriseVehicleDetailModal({
         >
           <X className="h-5 w-5" />
         </button>
-        <div className="grid lg:grid-cols-[1.25fr_.75fr]">
-          <div className="bg-slate-950 p-4 sm:p-6">
+        <div className="grid min-w-0 max-w-full lg:grid-cols-[1.25fr_.75fr]">
+          <div className="min-w-0 max-w-full bg-slate-950 p-4 sm:p-6">
             <div
-              className="relative aspect-[16/10] overflow-hidden rounded-2xl"
+              className="w-full flex items-center justify-center relative min-w-0 max-w-full aspect-[16/10] overflow-hidden rounded-2xl"
               onTouchStart={(event) =>
                 setTouchStart(event.touches[0]?.clientX ?? null)
               }
@@ -221,7 +252,7 @@ export function EnterpriseVehicleDetailModal({
                     type="button"
                     onClick={() => movePhoto(-1)}
                     aria-label="Previous photo"
-                    className="absolute left-3 top-1/2 -translate-y-1/2 rounded-full bg-white/90 p-2 shadow"
+                    className="absolute left-2 top-1/2 -translate-y-1/2 z-10 rounded-full bg-white/90 p-2 shadow"
                   >
                     <ChevronLeft className="h-5 w-5" />
                   </button>
@@ -229,14 +260,14 @@ export function EnterpriseVehicleDetailModal({
                     type="button"
                     onClick={() => movePhoto(1)}
                     aria-label="Next photo"
-                    className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full bg-white/90 p-2 shadow"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 z-10 rounded-full bg-white/90 p-2 shadow"
                   >
                     <ChevronRight className="h-5 w-5" />
                   </button>
                 </>
               )}
             </div>
-            <div className="mt-3 flex max-w-full gap-2 overflow-x-auto pb-1">
+            <div className="mt-3 flex min-w-0 max-w-full gap-2 overflow-x-auto pb-1">
               {images.map((src, index) => (
                 <button
                   key={`${src}-${index}`}
@@ -249,17 +280,19 @@ export function EnterpriseVehicleDetailModal({
               ))}
             </div>
           </div>
-          <div className="p-6 sm:p-8">
+          <div className="min-w-0 max-w-full p-6 sm:p-8">
             <p className="text-xs font-bold uppercase tracking-[0.16em] text-[var(--brand-primary)]">
               Vehicle details
             </p>
-            <h2 className="mt-2 font-display text-3xl font-bold">{title}</h2>
+            <h2 className="mt-2 min-w-0 max-w-full break-words font-display text-3xl font-bold">
+              {title}
+            </h2>
             <p className="mt-3 text-3xl font-bold text-[var(--brand-primary)]">
               {formatKsh(vehicle.price_ksh)}
             </p>
-            <dl className="mt-6 grid grid-cols-2 gap-3">
+            <dl className="mt-6 grid min-w-0 max-w-full grid-cols-2 gap-3">
               {specs.map(([label, value]) => (
-                <div key={label} className="rounded-xl bg-slate-50 p-3">
+                <div key={label} className="min-w-0 max-w-full rounded-xl bg-slate-50 p-3">
                   <dt className="text-xs font-semibold uppercase tracking-wider text-slate-500">
                     {label}
                   </dt>
@@ -269,13 +302,32 @@ export function EnterpriseVehicleDetailModal({
                 </div>
               ))}
             </dl>
+            {inspectionDetails.length > 0 && (
+              <details className="mt-5 min-w-0 max-w-full rounded-xl border border-slate-200 bg-white">
+                <summary className="cursor-pointer px-4 py-3 text-sm font-bold text-slate-800">
+                  See Inspection &amp; History Details
+                </summary>
+                <dl className="grid min-w-0 max-w-full gap-3 border-t border-slate-200 p-4">
+                  {inspectionDetails.map(([label, value]) => (
+                    <div key={label} className="min-w-0 max-w-full">
+                      <dt className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                        {label}
+                      </dt>
+                      <dd className="mt-1 break-words text-sm leading-6 text-slate-700">
+                        {value}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </details>
+            )}
             {mode === "actions" && (
-              <div className="mt-6 space-y-3">
+              <div className="mt-6 min-w-0 max-w-full space-y-3">
                 {whatsappUrl && (
                   <button
                     type="button"
                     onClick={() => void chatOnWhatsApp()}
-                    className="enterprise-primary-shimmer flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#25D366] font-semibold text-white"
+                    className="enterprise-primary-shimmer flex h-12 w-full min-w-0 max-w-full items-center justify-center gap-2 rounded-xl bg-[#25D366] px-3 text-center font-semibold text-white"
                     style={
                       { "--enterprise-button-bg": "#25D366" } as CSSProperties
                     }
@@ -287,7 +339,7 @@ export function EnterpriseVehicleDetailModal({
                 <button
                   type="button"
                   onClick={() => setMode("viewing")}
-                  className="enterprise-primary-shimmer h-12 w-full rounded-xl bg-[var(--brand-primary)] font-semibold text-slate-950"
+                  className="enterprise-primary-shimmer h-12 w-full min-w-0 max-w-full rounded-xl bg-[var(--brand-primary)] px-3 text-center font-semibold text-slate-950"
                 >
                   Book a Viewing
                 </button>
@@ -295,7 +347,7 @@ export function EnterpriseVehicleDetailModal({
                   type="button"
                   disabled={!canAcceptDeposit}
                   onClick={() => setMode("deposit")}
-                  className="enterprise-primary-shimmer flex h-12 w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white font-semibold text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="enterprise-primary-shimmer flex h-12 w-full min-w-0 max-w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-3 text-center font-semibold text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
                   style={
                     { "--enterprise-button-bg": "#ffffff" } as CSSProperties
                   }
@@ -312,12 +364,20 @@ export function EnterpriseVehicleDetailModal({
               >
                 <input name="name" required placeholder="Your name" className="h-11 w-full rounded-lg border px-3" />
                 <input name="phone" required placeholder="Phone number" className="h-11 w-full rounded-lg border px-3" />
+                <input name="email" type="email" placeholder="Email for viewing updates (optional)" className="h-11 w-full rounded-lg border px-3" />
                 <input name="date" type="date" className="h-11 w-full rounded-lg border px-3" />
                 <textarea name="note" placeholder="Preferred time or note" rows={3} className="w-full rounded-lg border p-3" />
+                <label className="flex items-center gap-2 text-xs text-slate-600">
+                  <input type="checkbox" checked={pushEnabled} onChange={(event) => setPushEnabled(event.target.checked)} />
+                  Send viewing updates to this browser
+                </label>
                 <button disabled={busy} className="enterprise-primary-shimmer h-11 w-full rounded-xl bg-[var(--brand-primary)] font-semibold text-slate-950 disabled:opacity-50">
                   {busy ? "Sending…" : "Request Viewing"}
                 </button>
                 <button type="button" onClick={() => setMode("actions")} className="w-full text-sm font-semibold text-slate-500">Back</button>
+                <button type="button" onClick={onRegister} className="h-11 w-full rounded-xl border border-slate-300 text-sm font-semibold text-slate-700">
+                  Register as a Buyer
+                </button>
               </form>
             )}
             {mode === "viewing" && viewingSubmitted && (

@@ -167,9 +167,12 @@ export function DealerWorkspace({
   const [creatingWorker, setCreatingWorker] = useState(false);
   const [updatingWorkerId, setUpdatingWorkerId] = useState<string | null>(null);
   const openDealCount =
-    liveDashboard?.deals.filter(
+    (liveDashboard?.deals.filter(
       (deal) => deal.status === "PENDING" || deal.status === "DEPOSIT_VERIFIED",
-    ).length ?? 0;
+    ).length ?? 0) +
+    (liveDashboard?.viewingRequests.filter(
+      (request) => request.status === "pending",
+    ).length ?? 0);
   const pendingDepositCount =
     liveDashboard?.depositReservations.filter(
       (reservation) => reservation.status === "pending_verification",
@@ -759,7 +762,7 @@ export function DealerWorkspace({
               onClick={() => setSection("deals")}
               className={`vroom-tab whitespace-nowrap border-b-2 px-3 py-2 text-sm font-semibold ${section === "deals" ? "vroom-tab-active border-primary text-primary" : "border-transparent text-muted-foreground"}`}
             >
-              Incoming Leads &amp; Pending Deals
+              Leads, Inquiries &amp; Pending Deals
               {openDealCount > 0 && (
                 <span className="ml-1.5 rounded-full bg-primary px-1.5 py-0.5 text-[11px] text-primary-foreground">
                   {openDealCount}
@@ -866,6 +869,7 @@ export function DealerWorkspace({
           ) : section === "deals" ? (
             <DealsQueue
               deals={liveDashboard.deals}
+              viewingRequests={liveDashboard.viewingRequests}
               onChanged={() => void loadOwnerDashboard()}
             />
           ) : section === "deposits" ? (

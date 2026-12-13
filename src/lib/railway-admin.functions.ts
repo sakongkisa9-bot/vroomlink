@@ -315,6 +315,11 @@ const reviewCustomerDepositSchema = z.object({
   reservationId: uuid,
   action: z.enum(["verify", "reject"]),
 });
+const reviewViewingRequestSchema = z.object({
+  requestId: uuid,
+  action: z.enum(["accept", "reject"]),
+  confirmedNote: z.string().trim().max(500).optional(),
+});
 const moveYardStageSchema = z.object({
   stageId: uuid,
   direction: z.enum(["up", "down"]),
@@ -2456,7 +2461,7 @@ export const reviewVehicleDeal = createServerFn({ method: "POST" })
         undefined,
         ["OWNER", "YARD_MANAGER"],
       );
-      const reviewer = await assertDealerWorker(
+      await assertDealerWorker(
         transaction,
         dealerId,
         actor.userId,
@@ -2580,6 +2585,125 @@ export const reviewCustomerDepositReservation = createServerFn({
         );
       return { reservationId: reservation.id, status: nextStatus };
     });
+  });
+
+export const reviewViewingRequest = createServerFn({ method: "POST" })
+  .middleware([requireRailwayAuth, requireRailwaySystemActiveMiddleware])
+  .inputValidator((input: z.input<typeof reviewViewingRequestSchema>) =>
+    reviewViewingRequestSchema.parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const actor = principal(context);
+    const result = await withRailwayTransaction(
+      actor,
+      async (transaction) => {
+        const dealerId = await resolveCurrentDealerId(
+          transaction,
+          actor.userId,
+          undefined,
+          ["OWNER", "YARD_MANAGER"],
+        );
+        await assertDealerWorker(
+          transaction,
+          dealerId,
+          actor.userId,
+          ["OWNER", "YARD_MANAGER"],
+        );
+        const [request] = await transaction<
+          {
+            id: string;
+            customer_name: string;
+            customer_phone: string;
+            customer_email: string | null;
+            vehicle_name: string;
+            yard_name: string;
+            yard_slug: string;
+          }[]
+        >`
+          select b.id, b.customer_name, b.customer_phone, b.customer_email,
+            c.year::text || ' ' || c.brand || ' ' || c.model as vehicle_name,
+            d.showroom_name as yard_name, d.slug as yard_slug
+          from booking_deposits b
+          join cars c on c.id = b.vehicle_id and c.dealer_id = b.dealer_id
+          join dealers d on d.id = b.dealer_id
+          where b.id = ${data.requestId}
+            and b.dealer_id = ${dealerId}
+          limit 1
+        `;
+        if (!request) throw new Error("Viewing request not found.");
+
+        const nextStatus = data.action === "accept" ? "accepted" : "rejected";
+        await transaction`
+          update booking_deposits
+          set status = ${nextStatus},
+            confirmed_at = now(),
+            confirmed_note = nullif(${data.confirmedNote ?? ""}, ''),
+            reviewed_by_user_id = ${actor.userId}::uuid
+          where id = ${request.id}
+            and dealer_id = ${dealerId}
+        `;
+
+        const tokens = await transaction<{ token: string }[]>`
+          select token
+          from buyer_push_tokens
+          where phone = case
+            when regexp_replace(
+              ${request.customer_phone}, '[^0-9]', '', 'g'
+            ) like '0%' then '254' || substr(
+              regexp_replace(
+                ${request.customer_phone}, '[^0-9]', '', 'g'
+              ), 2
+            )
+            when regexp_replace(
+              ${request.customer_phone}, '[^0-9]', '', 'g'
+            ) like '7%'
+              or regexp_replace(
+                ${request.customer_phone}, '[^0-9]', '', 'g'
+              ) like '1%' then '254' || regexp_replace(
+                ${request.customer_phone}, '[^0-9]', '', 'g'
+              )
+            else regexp_replace(
+              ${request.customer_phone}, '[^0-9]', '', 'g'
+            )
+          end
+        `;
+        return { request, tokens: tokens.map((row) => row.token), nextStatus };
+      },
+    );
+
+    if (result.request.customer_email) {
+      const { sendViewingRequestDecisionEmail } =
+        await import("./viewing-request-email.server");
+      await sendViewingRequestDecisionEmail({
+        to: result.request.customer_email,
+        buyerName: result.request.customer_name,
+        yardName: result.request.yard_name,
+        vehicleName: result.request.vehicle_name,
+        accepted: result.nextStatus === "accepted",
+        note: data.confirmedNote,
+      });
+    }
+
+    if (result.tokens.length > 0) {
+      const { sendPushToTokens } = await import("./push.server");
+      const pushResult = await sendPushToTokens(result.tokens, {
+        title:
+          result.nextStatus === "accepted"
+            ? "Viewing request accepted"
+            : "Viewing request update",
+        body:
+          result.nextStatus === "accepted"
+            ? `${result.request.yard_name} accepted your viewing request.`
+            : `${result.request.yard_name} declined or needs to reschedule your viewing.`,
+        url: `/y/${encodeURIComponent(result.request.yard_slug)}`,
+      });
+      if (pushResult.error) throw new Error(pushResult.error);
+    }
+
+    return {
+      requestId: result.request.id,
+      status: result.nextStatus,
+    };
   });
 
 export const markSalespersonCommissionPaid = createServerFn({ method: "POST" })
@@ -3611,6 +3735,34 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
     limit 100
     `;
 
+      const viewingRequests = await transaction<
+        {
+          id: string;
+          customer_name: string;
+          customer_phone: string;
+          customer_email: string | null;
+          status: "pending" | "accepted" | "rejected";
+          preferred_date: string | null;
+          note: string | null;
+          confirmed_note: string | null;
+          confirmed_at: string | null;
+          created_at: string;
+          brand: string;
+          model: string;
+          year: number;
+        }[]
+      >`
+        select b.id, b.customer_name, b.customer_phone, b.customer_email,
+          b.status, b.preferred_date::text, b.note, b.confirmed_note,
+          b.confirmed_at::text, b.created_at::text,
+          c.brand, c.model, c.year
+        from booking_deposits b
+        join cars c on c.id = b.vehicle_id and c.dealer_id = b.dealer_id
+        where b.dealer_id = ${dealerId}
+        order by (b.status = 'pending') desc, b.created_at desc
+        limit 100
+      `;
+
      const buyers = await transaction<
        {
          id: string;
@@ -3755,6 +3907,7 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
         salespeople: [...salespeople],
         deals: [...deals],
         depositReservations: [...depositReservations],
+        viewingRequests: [...viewingRequests],
         buyers: [...buyers],
         brokerLeads: [...brokerLeads],
         staff: staff.map(({ auth_user_id, ...member }) => ({

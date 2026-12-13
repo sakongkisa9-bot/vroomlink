@@ -61,6 +61,10 @@ export type PublicVehicle = {
   images: string[];
   video_url: string | null;
   description: string | null;
+  condition_grade: string | null;
+  accident_history: string | null;
+  service_history: string | null;
+  inspection_notes: string | null;
   yard: {
     name: string;
     location: string;

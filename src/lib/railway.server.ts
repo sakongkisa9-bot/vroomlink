@@ -105,6 +105,10 @@ type PublicVehicleRow = {
   images: string[];
   video_url: string | null;
   description: string | null;
+  condition_grade: string | null;
+  accident_history: string | null;
+  service_history: string | null;
+  inspection_notes: string | null;
   yard_name: string;
   yard_location: string;
   yard_slug: string;
@@ -142,6 +146,10 @@ function mapPublicVehicle(row: PublicVehicleRow): PublicVehicle {
     images: row.images,
     video_url: row.video_url,
     description: row.description,
+    condition_grade: row.condition_grade,
+    accident_history: row.accident_history,
+    service_history: row.service_history,
+    inspection_notes: row.inspection_notes,
     yard: {
       name: row.yard_name,
       location: row.yard_location,
@@ -175,6 +183,10 @@ const publicVehicleSelect = `
     case when d.plan_tier in ('pro', 'enterprise') then c.video_url end
       as video_url,
     c.description,
+    c.condition_grade,
+    c.accident_history,
+    c.service_history,
+    c.inspection_notes,
     d.showroom_name as yard_name,
     d.location as yard_location,
     d.slug as yard_slug,
@@ -489,6 +501,7 @@ export async function createRailwayBookingDeposit(input: {
   vehicleId: string;
   customerName: string;
   customerPhone: string;
+  customerEmail: string | null;
   referralBrokerId: string | null;
   preferredDate: string | null;
   note: string | null;
@@ -505,14 +518,14 @@ export async function createRailwayBookingDeposit(input: {
     >`
       insert into booking_deposits (
         vehicle_id, dealer_id, customer_name, customer_phone, referral_broker_id,
-        amount_ksh, preferred_date, note
+        amount_ksh, preferred_date, note, customer_email
       )
       select c.id, c.dealer_id, ${input.customerName}, ${input.customerPhone},
         case when public.is_active_yard_referral_worker(
           ${input.referralBrokerId}::uuid, c.dealer_id
         ) then ${input.referralBrokerId}::uuid else null end,
         c.booking_deposit_ksh,
-        ${input.preferredDate}::date, ${input.note}
+        ${input.preferredDate}::date, ${input.note}, ${input.customerEmail}
       from cars c
       join dealers d on d.id = c.dealer_id
       where c.id = ${input.vehicleId}
@@ -678,6 +691,190 @@ export async function createRailwayBuyerRegistration(input: {
     },
   );
   return { buyerId: result.buyerId };
+}
+
+export async function saveRailwayBuyerPushToken(
+  phone: string,
+  token: string,
+): Promise<{ saved: true }> {
+  const digits = phone.replace(/\D/g, "");
+  const normalizedPhone =
+    digits.startsWith("0")
+      ? `254${digits.slice(1)}`
+      : digits.startsWith("7") || digits.startsWith("1")
+        ? `254${digits}`
+        : digits;
+  await withRailwayTransaction({}, async (transaction) => {
+    await transaction`
+      insert into buyer_push_tokens (phone, token, updated_at)
+      values (${normalizedPhone}, ${token}, now())
+      on conflict (phone, token) do update
+      set updated_at = now()
+    `;
+  });
+  return { saved: true };
+}
+
+export async function getRailwayBuyerGarage(
+  yardSlug: string,
+  identifier: string,
+): Promise<{
+  registration: {
+    full_name: string;
+    status: "pending_approval" | "approved" | "converted_to_sale";
+    created_at: string;
+  } | null;
+  viewingRequests: {
+    id: string;
+    vehicle_name: string;
+    status: "pending" | "accepted" | "rejected";
+    preferred_date: string | null;
+    note: string | null;
+    confirmed_note: string | null;
+    confirmed_at: string | null;
+    created_at: string;
+  }[];
+  deposits: {
+    id: string;
+    vehicle_name: string;
+    status: "pending_verification" | "reserved" | "rejected";
+    amount_sent_kes: string;
+    transaction_code: string;
+    created_at: string;
+  }[];
+}> {
+  const normalizedIdentifier = identifier.trim().toLowerCase();
+  const digits = identifier.replace(/\D/g, "");
+  const normalizedPhone =
+    digits.startsWith("0")
+      ? `254${digits.slice(1)}`
+      : digits.startsWith("7") || digits.startsWith("1")
+        ? `254${digits}`
+        : digits;
+  const phoneIdentifier =
+    normalizedPhone.length >= 10 ? normalizedPhone : "__no_phone__";
+  const emailIdentifier = normalizedIdentifier.includes("@")
+    ? normalizedIdentifier
+    : "__no_email__";
+
+  return withRailwayTransaction({}, async (transaction) => {
+    await transaction`
+      select
+        set_config('app.booking_deposit_return', 'true', true),
+        set_config('app.buyer_registration_return', 'true', true),
+        set_config('app.customer_deposit_return', 'true', true)
+    `;
+    const [yard] = await transaction<{ id: string }[]>`
+      select id from dealers
+      where slug = ${yardSlug}
+        and is_active
+        and subscription_status in ('trial', 'active')
+      limit 1
+    `;
+    if (!yard) throw new Error("This yard is not available.");
+
+    const [registration] = await transaction<
+      {
+        full_name: string;
+        status: "pending_approval" | "approved" | "converted_to_sale";
+        created_at: string;
+      }[]
+    >`
+      select full_name, status, created_at::text
+      from yard_buyers
+      where yard_id = ${yard.id}::uuid
+        and (
+          lower(trim(coalesce(email, ''))) = ${emailIdentifier}
+          or case
+            when regexp_replace(phone, '[^0-9]', '', 'g') like '0%' then
+              '254' || substr(regexp_replace(phone, '[^0-9]', '', 'g'), 2)
+            when regexp_replace(phone, '[^0-9]', '', 'g') like '7%'
+              or regexp_replace(phone, '[^0-9]', '', 'g') like '1%' then
+              '254' || regexp_replace(phone, '[^0-9]', '', 'g')
+            else regexp_replace(phone, '[^0-9]', '', 'g')
+          end = ${phoneIdentifier}
+        )
+      order by created_at desc
+      limit 1
+    `;
+
+    const viewingRequests = await transaction<
+      {
+        id: string;
+        vehicle_name: string;
+        status: "pending" | "accepted" | "rejected";
+        preferred_date: string | null;
+        note: string | null;
+        confirmed_note: string | null;
+        confirmed_at: string | null;
+        created_at: string;
+      }[]
+    >`
+      select b.id,
+        c.year::text || ' ' || c.brand || ' ' || c.model as vehicle_name,
+        b.status, b.preferred_date::text, b.note, b.confirmed_note,
+        b.confirmed_at::text, b.created_at::text
+      from booking_deposits b
+      join cars c on c.id = b.vehicle_id and c.dealer_id = b.dealer_id
+      where b.dealer_id = ${yard.id}::uuid
+        and (
+          lower(trim(coalesce(b.customer_email, ''))) = ${emailIdentifier}
+          or case
+            when regexp_replace(b.customer_phone, '[^0-9]', '', 'g') like '0%'
+              then '254' || substr(
+                regexp_replace(b.customer_phone, '[^0-9]', '', 'g'), 2
+              )
+            when regexp_replace(b.customer_phone, '[^0-9]', '', 'g') like '7%'
+              or regexp_replace(b.customer_phone, '[^0-9]', '', 'g') like '1%'
+              then '254' || regexp_replace(
+                b.customer_phone, '[^0-9]', '', 'g'
+              )
+            else regexp_replace(b.customer_phone, '[^0-9]', '', 'g')
+          end = ${phoneIdentifier}
+        )
+      order by b.created_at desc
+      limit 100
+    `;
+
+    const deposits = await transaction<
+      {
+        id: string;
+        vehicle_name: string;
+        status: "pending_verification" | "reserved" | "rejected";
+        amount_sent_kes: string;
+        transaction_code: string;
+        created_at: string;
+      }[]
+    >`
+      select r.id,
+        c.year::text || ' ' || c.brand || ' ' || c.model as vehicle_name,
+        r.status, r.amount_sent_kes::text, r.transaction_code,
+        r.created_at::text
+      from customer_deposit_reservations r
+      join cars c on c.id = r.car_id and c.dealer_id = r.yard_id
+      where r.yard_id = ${yard.id}::uuid
+        and case
+          when regexp_replace(r.client_phone, '[^0-9]', '', 'g') like '0%'
+            then '254' || substr(
+              regexp_replace(r.client_phone, '[^0-9]', '', 'g'), 2
+            )
+          when regexp_replace(r.client_phone, '[^0-9]', '', 'g') like '7%'
+            or regexp_replace(r.client_phone, '[^0-9]', '', 'g') like '1%'
+            then '254' || regexp_replace(
+              r.client_phone, '[^0-9]', '', 'g'
+            )
+          else regexp_replace(r.client_phone, '[^0-9]', '', 'g')
+        end = ${phoneIdentifier}
+      order by r.created_at desc
+      limit 100
+    `;
+
+    return {
+      registration: registration ?? null,
+      viewingRequests,
+      deposits,
+    };
+  });
 }
 
 export async function requireRailwaySystemActive(): Promise<void> {

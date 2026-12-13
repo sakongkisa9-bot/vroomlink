@@ -79,9 +79,29 @@ const depositSchema = z.object({
     .string()
     .trim()
     .regex(/^(\+?254|0)[17]\d{8}$/, "Enter a valid Kenyan phone number"),
+  customerEmail: z
+    .string()
+    .trim()
+    .email()
+    .max(254)
+    .transform((value) => value.toLowerCase())
+    .optional(),
   ref: z.string().uuid().optional(),
   preferredDate: z.string().date().optional(),
   note: z.string().trim().max(500).optional(),
+});
+
+const buyerPushTokenSchema = z.object({
+  phone: z
+    .string()
+    .trim()
+    .regex(/^(\+?254|0)[17]\d{8}$/, "Enter a valid Kenyan phone number"),
+  token: z.string().trim().min(1),
+});
+
+const buyerGarageSchema = z.object({
+  yardSlug: publicYardSchema.shape.slug,
+  identifier: z.string().trim().min(3).max(254),
 });
 
 const buyerRegistrationSchema = z.object({
@@ -190,10 +210,31 @@ export const createBookingDeposit = createServerFn({ method: "POST" })
       vehicleId: data.vehicleId,
       customerName: data.customerName,
       customerPhone: data.customerPhone,
+      customerEmail: data.customerEmail ?? null,
       referralBrokerId: data.ref ?? null,
       preferredDate: data.preferredDate ?? null,
       note: data.note ?? null,
     });
+  });
+
+export const saveBuyerPushToken = createServerFn({ method: "POST" })
+  .middleware([requireRailwaySystemActiveMiddleware])
+  .inputValidator((input: z.input<typeof buyerPushTokenSchema>) =>
+    buyerPushTokenSchema.parse(input),
+  )
+  .handler(async ({ data }) => {
+    const { saveRailwayBuyerPushToken } = await import("./railway.server");
+    return saveRailwayBuyerPushToken(data.phone, data.token);
+  });
+
+export const getPublicBuyerGarage = createServerFn({ method: "GET" })
+  .middleware([requireRailwaySystemActiveMiddleware])
+  .inputValidator((input: z.input<typeof buyerGarageSchema>) =>
+    buyerGarageSchema.parse(input),
+  )
+  .handler(async ({ data }) => {
+    const { getRailwayBuyerGarage } = await import("./railway.server");
+    return getRailwayBuyerGarage(data.yardSlug, data.identifier);
   });
 
 const publicCustomerRatingSchema = z.object({
