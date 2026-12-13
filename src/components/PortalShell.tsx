@@ -28,6 +28,11 @@ type PortalShellProps = {
   logoUrl?: string | null;
   brandColor?: string;
   navigation?: PortalNavigationItem[];
+  activeSection?: string;
+  onRefresh?: () => void;
+  refreshing?: boolean;
+  refreshLabel?: string;
+  headerActions?: ReactNode;
 };
 
 export type PortalNavigationItem = {
@@ -173,6 +178,11 @@ export function PortalShell({
   logoUrl,
   brandColor = "#14b8a6",
   navigation = [],
+  activeSection,
+  onRefresh,
+  refreshing = false,
+  refreshLabel = "Refresh workspace",
+  headerActions,
 }: PortalShellProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   useEffect(() => {
@@ -287,13 +297,26 @@ export function PortalShell({
               </span>
             )}
             <h1 className="mt-3 text-3xl font-bold tracking-tight">{title}</h1>
+            {activeSection && (
+              <p className="mt-1 text-sm font-semibold text-primary">
+                Active section · {activeSection}
+              </p>
+            )}
             <p className="mt-1 text-sm text-muted-foreground">{description}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {yardId && <PushAlertsButton yardId={yardId} />}
-            <span className="rounded-full border bg-card px-3 py-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Role workspace
-            </span>
+            {headerActions}
+            {onRefresh && (
+              <button
+                type="button"
+                onClick={onRefresh}
+                disabled={refreshing}
+                className="h-10 rounded-lg border bg-background px-4 text-sm font-semibold disabled:opacity-50"
+              >
+                {refreshing ? "Refreshing…" : refreshLabel}
+              </button>
+            )}
           </div>
         </div>
         {children}

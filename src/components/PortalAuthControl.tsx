@@ -19,9 +19,11 @@ import { resolveStaffLoginEmail } from "@/lib/staff-login";
 export function PortalAuthControl({
   whiteLabel = false,
   signedOutLabel = "Sign in",
+  buttonClassName = "",
 }: {
   whiteLabel?: boolean;
   signedOutLabel?: string;
+  buttonClassName?: string;
 }) {
   const { data: session } = authClient.useSession();
   const initial = session?.user.email?.trim().charAt(0).toUpperCase() || "U";
@@ -146,7 +148,7 @@ export function PortalAuthControl({
             ? `Account menu for ${session.user.email ?? "signed-in user"}`
             : "Sign in"
         }
-        className={`inline-flex h-10 shrink-0 items-center justify-center rounded-full border bg-card text-sm font-semibold shadow-sm outline-none transition hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring ${
+        className={`inline-flex h-10 shrink-0 items-center justify-center rounded-full border bg-card text-sm font-semibold shadow-sm outline-none transition hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring ${buttonClassName} ${
           session ? "w-10" : "px-4"
         }`}
         title={session?.user.email ?? "Sign in"}

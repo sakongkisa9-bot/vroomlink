@@ -242,7 +242,7 @@
 }
 
 .enterprise-marquee-track {
-  animation: enterprise-marquee-left 32s linear infinite;
+  animation: marquee-scroll 32s linear infinite;
 }
 
 .enterprise-marquee:hover .enterprise-marquee-track {
@@ -282,22 +282,23 @@
     box-shadow: 0 10px 30px rgb(15 23 42 / 0.2);
   }
 
-  @keyframes enterprise-border-spin {
-    to {
-      --enterprise-angle: 360deg;
-    }
-  }
-
-  @keyframes enterprise-marquee-left {
-    from {
-      transform: translateX(0);
-    }
-    to {
-      transform: translateX(-50%);
-    }
-  }
   50% {
     box-shadow: 0 10px 38px rgb(15 23 42 / 0.36);
+  }
+}
+
+@keyframes enterprise-border-spin {
+  to {
+    --enterprise-angle: 360deg;
+  }
+}
+
+@keyframes marquee-scroll {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
   }
 }
 

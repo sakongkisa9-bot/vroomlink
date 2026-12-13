@@ -425,6 +425,9 @@ export function BrokerDashboard({ initialYardId }: { initialYardId?: string }) {
       }
       title="Broker Workspace"
       description="Your private yard inventory, customer leads, and completed-sale commissions."
+      activeSection="Overview"
+      onRefresh={() => void refreshDashboard()}
+      refreshing={loading}
     >
       {vehicleAlert && (
         <div className="mb-6 flex items-start justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm">
@@ -445,8 +448,8 @@ export function BrokerDashboard({ initialYardId }: { initialYardId?: string }) {
           </button>
         </div>
       )}
-      <div className="mb-6 flex justify-end">
-        {dashboard.yards.length > 1 && (
+      {dashboard.yards.length > 1 && (
+        <div className="mb-6 flex justify-end">
           <label className="mr-auto flex items-center gap-2 text-sm font-semibold">
             Yard
             <select
@@ -486,16 +489,8 @@ export function BrokerDashboard({ initialYardId }: { initialYardId?: string }) {
               ))}
             </select>
           </label>
-        )}
-        <button
-          type="button"
-          onClick={() => void refreshDashboard()}
-          disabled={loading}
-          className="h-10 rounded-lg border px-4 text-sm font-semibold disabled:opacity-50"
-        >
-          {loading ? "Refreshing…" : "Refresh workspace"}
-        </button>
-      </div>
+        </div>
+      )}
 
       <section id="broker-overview" className="grid gap-4 sm:grid-cols-2">
         <MetricCard

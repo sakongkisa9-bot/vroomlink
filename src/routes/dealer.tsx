@@ -32,7 +32,10 @@ import { DealsQueue } from "@/components/DealsQueue";
 import { BillingPanel } from "@/components/BillingPanel";
 import { SubscriptionExpiredScreen } from "@/components/SubscriptionExpiredScreen";
 import { YardMaintenanceScreen } from "@/components/MaintenanceScreen";
-import { YardSettings } from "@/components/YardSettings";
+import {
+  DocumentAuditLogTable,
+  YardSettings,
+} from "@/components/YardSettings";
 import { EnterpriseSetupWizard } from "@/components/EnterpriseSetupWizard";
 import { PLAN_LIMITS } from "@/lib/billing-plans";
 import { CustomerDepositQueue } from "@/components/CustomerDepositQueue";
@@ -594,6 +597,35 @@ export function DealerWorkspace({
       yardName={liveDashboard?.yardName}
       logoUrl={liveDashboard?.logoUrl}
       brandColor={liveDashboard?.brandColor}
+      activeSection={
+        section === "overview"
+          ? "Overview"
+          : section === "staff"
+            ? "Staff"
+            : section === "settings"
+              ? "Yard Settings"
+              : section === "billing"
+                ? "Billing"
+                : section === "inventory"
+                  ? "Inventory"
+                  : section === "deals"
+                    ? "Leads"
+                    : section === "buyers"
+                      ? "Buyers"
+                      : section === "deposits"
+                        ? "Deposits"
+                        : "Sales"
+      }
+      onRefresh={() => void loadOwnerDashboard()}
+      refreshing={loadingDashboard}
+      headerActions={
+        expectedRole === "YARD_MANAGER" && liveDashboard ? (
+          <YardQrCodeButton
+            yardName={liveDashboard.yardName}
+            slug={liveDashboard.yardSlug}
+          />
+        ) : undefined
+      }
       navigation={
         liveDashboard?.planTier === "enterprise"
           ? [
@@ -658,39 +690,6 @@ export function DealerWorkspace({
           : "Add and update vehicle listings, approve deals, record sales, and share this yard's marketplace."
       }
     >
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border bg-card p-4">
-        <div>
-          <p className="text-sm font-semibold">
-            {currentRole
-              ? `Authenticated workspace · ${expectedRole}`
-              : loadingDashboard
-                ? "Loading your assigned yard workspace…"
-                : "Load your assigned yard workspace"}
-          </p>
-          <p className="text-xs text-muted-foreground">
-            Workspace permissions come from your linked, active worker account.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => void loadOwnerDashboard()}
-          disabled={loadingDashboard}
-          className="h-10 rounded-lg border bg-background px-4 text-sm font-semibold disabled:opacity-50"
-        >
-          {loadingDashboard
-            ? "Loading…"
-            : liveDashboard
-              ? "Refresh workspace"
-              : "Load workspace"}
-        </button>
-        {expectedRole === "YARD_MANAGER" && liveDashboard && (
-          <YardQrCodeButton
-            yardName={liveDashboard.yardName}
-            slug={liveDashboard.yardSlug}
-          />
-        )}
-      </div>
-
       {currentRole === expectedRole && liveDashboard ? (
         <section>
           {liveDashboard.planTier === "enterprise" &&
@@ -810,6 +809,7 @@ export function DealerWorkspace({
               liveCars={liveDashboard?.cars ?? null}
               ownerSummary={liveDashboard?.ownerSummary ?? null}
               stages={liveDashboard?.stages ?? []}
+              documentAuditLogs={liveDashboard?.documentAuditLogs ?? []}
             />
           ) : expectedRole === "OWNER" && section === "staff" ? (
             <StaffTable
@@ -849,7 +849,6 @@ export function DealerWorkspace({
               tiktokUrl={liveDashboard.tiktokUrl}
               testimonialsJson={liveDashboard.testimonialsJson}
               faqsJson={liveDashboard.faqsJson}
-              documentAuditLogs={liveDashboard.documentAuditLogs}
               onChanged={() => void loadOwnerDashboard()}
             />
           ) : expectedRole === "OWNER" && section === "billing" ? (
@@ -2628,11 +2627,15 @@ function OwnerOverview({
   liveCars,
   ownerSummary,
   stages,
+  documentAuditLogs,
 }: {
   liveCars: Awaited<ReturnType<typeof getDealerDashboard>>["cars"] | null;
   ownerSummary:
     Awaited<ReturnType<typeof getDealerDashboard>>["ownerSummary"] | null;
   stages: Awaited<ReturnType<typeof getDealerDashboard>>["stages"];
+  documentAuditLogs: Awaited<
+    ReturnType<typeof getDealerDashboard>
+  >["documentAuditLogs"];
 }) {
   const inventoryValue =
     liveCars?.reduce((total, car) => total + Number(car.selling_price), 0) ?? 0;
@@ -2697,6 +2700,7 @@ function OwnerOverview({
           </div>
         </div>
       </section>
+      <DocumentAuditLogTable documentAuditLogs={documentAuditLogs} />
     </div>
   );
 }

@@ -178,7 +178,7 @@ export function EnterpriseVehicleDetailModal({
         aria-modal="true"
         aria-label={`${title} details`}
         onClick={(event) => event.stopPropagation()}
-        className="relative max-h-[94vh] w-full max-w-6xl overflow-y-auto rounded-t-[2rem] bg-white shadow-2xl sm:rounded-[2rem]"
+        className="relative max-h-[94vh] max-w-[95vw] w-full overflow-x-hidden overflow-y-auto rounded-t-[2rem] bg-white shadow-2xl sm:rounded-[2rem]"
         style={
           {
             "--brand-primary": yard.brand_color ?? "#14b8a6",
@@ -213,7 +213,7 @@ export function EnterpriseVehicleDetailModal({
               <img
                 src={images[photoIndex]}
                 alt={title}
-                className="h-full w-full object-cover"
+                className="h-full w-full max-h-[55vh] object-contain"
               />
               {images.length > 1 && (
                 <>
@@ -236,7 +236,7 @@ export function EnterpriseVehicleDetailModal({
                 </>
               )}
             </div>
-            <div className="mt-3 flex gap-3 overflow-x-auto pb-2">
+            <div className="mt-3 flex max-w-full gap-2 overflow-x-auto pb-1">
               {images.map((src, index) => (
                 <button
                   key={`${src}-${index}`}

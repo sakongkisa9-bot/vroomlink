@@ -98,6 +98,88 @@ const defaultFaqs: StorefrontFaq[] = [
   },
 ];
 
+export function DocumentAuditLogTable({
+  documentAuditLogs,
+}: {
+  documentAuditLogs: DocumentAuditLog[];
+}) {
+  return (
+    <section className="space-y-3">
+      <div>
+        <h3 className="text-lg font-semibold">Logbook Download Audit Log</h3>
+        <p className="text-sm text-muted-foreground">
+          Owner and manager downloads recorded after OTP verification.
+        </p>
+      </div>
+      {documentAuditLogs.length === 0 ? (
+        <p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
+          No logbook downloads have been recorded.
+        </p>
+      ) : (
+        <div className="overflow-x-auto rounded-xl border">
+          <table className="w-full min-w-[640px] text-left text-sm">
+            <thead className="bg-muted/60">
+              <tr>
+                <th scope="col" className="px-4 py-3 font-semibold">
+                  Vehicle
+                </th>
+                <th scope="col" className="px-4 py-3 font-semibold">
+                  Downloaded by
+                </th>
+                <th scope="col" className="px-4 py-3 font-semibold">
+                  Role
+                </th>
+                <th scope="col" className="px-4 py-3 font-semibold">
+                  Action
+                </th>
+                <th scope="col" className="px-4 py-3 font-semibold">
+                  Date and time
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y">
+              {documentAuditLogs.map((entry) => (
+                <tr key={entry.id}>
+                  <td className="px-4 py-3">{entry.vehicle_name}</td>
+                  <td className="px-4 py-3">
+                    <span className="block font-medium">
+                      {entry.downloaded_by_name}
+                    </span>
+                    <span className="text-xs text-muted-foreground">
+                      {entry.downloaded_by_email}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3">
+                    {entry.downloaded_by_role === "OWNER"
+                      ? "Owner"
+                      : entry.downloaded_by_role === "YARD_MANAGER"
+                        ? "Manager"
+                        : "Buyer"}
+                  </td>
+                  <td className="px-4 py-3">
+                    {entry.action_type === "verification_copy"
+                      ? "NTSA verification copy"
+                      : entry.action_type === "buyer_release"
+                        ? "Buyer logbook release"
+                        : "Original logbook download"}
+                  </td>
+                  <td className="px-4 py-3">
+                    {new Intl.DateTimeFormat("en-KE", {
+                      dateStyle: "medium",
+                      timeStyle: "short",
+                      timeZone: "Africa/Nairobi",
+                    }).format(new Date(entry.created_at))}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function StageToggles({
   isPublic,
   isAvailable,
@@ -312,7 +394,6 @@ export function YardSettings({
   tiktokUrl,
   testimonialsJson,
   faqsJson,
-  documentAuditLogs,
   onChanged,
 }: {
   stages: YardStage[];
@@ -331,7 +412,6 @@ export function YardSettings({
   tiktokUrl: string | null;
   testimonialsJson: CustomerRecommendation[];
   faqsJson: StorefrontFaq[];
-  documentAuditLogs: DocumentAuditLog[];
   onChanged: () => void;
 }) {
   const addStage = useServerFn(createYardStage);
@@ -1012,79 +1092,6 @@ export function YardSettings({
           />
         ))}
       </ol>
-      <section className="space-y-3">
-        <div>
-          <h3 className="text-lg font-semibold">Logbook Download Audit Log</h3>
-          <p className="text-sm text-muted-foreground">
-            Owner and manager downloads recorded after OTP verification.
-          </p>
-        </div>
-        {documentAuditLogs.length === 0 ? (
-          <p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
-            No logbook downloads have been recorded.
-          </p>
-        ) : (
-          <div className="overflow-x-auto rounded-xl border">
-            <table className="w-full min-w-[640px] text-left text-sm">
-              <thead className="bg-muted/60">
-                <tr>
-                  <th scope="col" className="px-4 py-3 font-semibold">
-                    Vehicle
-                  </th>
-                  <th scope="col" className="px-4 py-3 font-semibold">
-                    Downloaded by
-                  </th>
-                  <th scope="col" className="px-4 py-3 font-semibold">
-                    Role
-                  </th>
-                  <th scope="col" className="px-4 py-3 font-semibold">
-                    Action
-                  </th>
-                  <th scope="col" className="px-4 py-3 font-semibold">
-                    Date and time
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y">
-                {documentAuditLogs.map((entry) => (
-                  <tr key={entry.id}>
-                    <td className="px-4 py-3">{entry.vehicle_name}</td>
-                    <td className="px-4 py-3">
-                      <span className="block font-medium">
-                        {entry.downloaded_by_name}
-                      </span>
-                      <span className="text-xs text-muted-foreground">
-                        {entry.downloaded_by_email}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3">
-                      {entry.downloaded_by_role === "OWNER"
-                        ? "Owner"
-                        : entry.downloaded_by_role === "YARD_MANAGER"
-                          ? "Manager"
-                          : "Buyer"}
-                    </td>
-                    <td className="px-4 py-3">
-                      {entry.action_type === "verification_copy"
-                        ? "NTSA verification copy"
-                        : entry.action_type === "buyer_release"
-                          ? "Buyer logbook release"
-                          : "Original logbook download"}
-                    </td>
-                    <td className="px-4 py-3">
-                      {new Intl.DateTimeFormat("en-KE", {
-                        dateStyle: "medium",
-                        timeStyle: "short",
-                        timeZone: "Africa/Nairobi",
-                      }).format(new Date(entry.created_at))}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
       <form
         onSubmit={(event) => void submit(event)}
         className="space-y-3 rounded-xl border border-dashed bg-card p-4"

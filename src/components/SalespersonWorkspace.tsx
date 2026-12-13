@@ -392,40 +392,20 @@ export function SalespersonWorkspace({
       }
       title="Salesperson Workspace"
       description="Browse stock, share cars with buyers, submit deals for manager approval and track your commission."
+      activeSection={
+        tabs.find((item) => item.id === tab)?.label ?? "Inventory"
+      }
+      onRefresh={() => void load(true)}
+      refreshing={loading}
+      headerActions={
+        dashboard ? (
+          <YardQrCodeButton
+            yardName={dashboard.yardName}
+            slug={dashboard.yardSlug}
+          />
+        ) : undefined
+      }
     >
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border bg-card p-4">
-        <div>
-          <p className="text-sm font-semibold">
-            {dashboard
-              ? `Authenticated workspace · ${dashboard.fullName}`
-              : "Load your assigned yard workspace"}
-          </p>
-          <p className="text-xs text-muted-foreground">
-            Workspace permissions come from your linked, active worker account.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void load(true)}
-            disabled={loading}
-            className="h-10 rounded-lg border bg-background px-4 text-sm font-semibold disabled:opacity-50"
-          >
-            {loading
-              ? "Loading…"
-              : dashboard
-                ? "Refresh workspace"
-                : "Load workspace"}
-          </button>
-          {dashboard && (
-            <YardQrCodeButton
-              yardName={dashboard.yardName}
-              slug={dashboard.yardSlug}
-            />
-          )}
-        </div>
-      </div>
-
       {dashboard ? (
         <section>
           <div className="mb-5 flex gap-2 overflow-x-auto border-b pt-2">

@@ -12,7 +12,10 @@ import {
   MapPin,
   MessageCircle,
   Search,
+  SlidersHorizontal,
   Sparkles,
+  UserRound,
+  X,
 } from "lucide-react";
 import { YardLogo } from "@/components/YardLogo";
 import { PortalAuthControl } from "@/components/PortalAuthControl";
@@ -91,6 +94,7 @@ export function EnterpriseStorefront({
   const [bodyType, setBodyType] = useState("All");
   const [fuel, setFuel] = useState("All");
   const [drive, setDrive] = useState("All");
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [selectedVehicle, setSelectedVehicle] = useState<PublicVehicle | null>(
     null,
   );
@@ -213,6 +217,79 @@ export function EnterpriseStorefront({
       )}`
     : null;
 
+  const filterControls = (
+    <div className="grid gap-4">
+      <label className="space-y-1 text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">
+        Search (Make / Model / Year)
+        <span className="relative block">
+          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Try Toyota Prado 2019"
+            className="h-11 w-full rounded-xl border border-slate-200 pl-10 pr-3 text-sm normal-case tracking-normal text-slate-900 outline-none transition focus:border-[var(--brand-primary)]"
+          />
+        </span>
+      </label>
+      <div className="grid grid-cols-2 gap-3">
+        <label className="space-y-1 text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">
+          Min Price (KSh)
+          <input
+            type="number"
+            min="0"
+            value={minPrice}
+            onChange={(event) => setMinPrice(event.target.value)}
+            className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm normal-case tracking-normal text-slate-900 outline-none transition focus:border-[var(--brand-primary)]"
+          />
+        </label>
+        <label className="space-y-1 text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">
+          Max Price (KSh)
+          <input
+            type="number"
+            min="0"
+            value={maxPrice}
+            onChange={(event) => setMaxPrice(event.target.value)}
+            className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm normal-case tracking-normal text-slate-900 outline-none transition focus:border-[var(--brand-primary)]"
+          />
+        </label>
+      </div>
+      <FilterSelect
+        label="Color"
+        value={color}
+        options={colors}
+        onChange={setColor}
+      />
+      <label className="space-y-1 text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">
+        Max Mileage (km)
+        <input
+          type="number"
+          min="0"
+          value={maxMileage}
+          onChange={(event) => setMaxMileage(event.target.value)}
+          className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm normal-case tracking-normal text-slate-900 outline-none transition focus:border-[var(--brand-primary)]"
+        />
+      </label>
+      <FilterSelect
+        label="Body Type"
+        value={bodyType}
+        options={bodyTypes}
+        onChange={setBodyType}
+      />
+      <FilterSelect
+        label="Fuel"
+        value={fuel}
+        options={fuels}
+        onChange={setFuel}
+      />
+      <FilterSelect
+        label="Drive"
+        value={drive}
+        options={drives}
+        onChange={setDrive}
+      />
+    </div>
+  );
+
   return (
     <div
       className="enterprise-storefront min-h-screen bg-[#f7f8f6] text-slate-950"
@@ -244,14 +321,16 @@ export function EnterpriseStorefront({
                     ? `/${workspaceRole}`
                     : `/y/${encodeURIComponent(yard.slug)}/${workspaceRole}`
                 }
-                className="rounded-full bg-[var(--brand-primary)] px-4 py-2 text-sm font-semibold text-slate-950"
+                className="inline-flex items-center gap-2 rounded-full bg-slate-950 px-4 py-2 text-sm font-semibold text-white shadow-sm"
               >
+                <UserRound className="h-4 w-4" />
                 My Workspace
               </a>
             ) : (
               <PortalAuthControl
                 whiteLabel
-                signedOutLabel="Staff Sign In"
+                signedOutLabel="Sign In / Sign Up"
+                buttonClassName="bg-slate-950 text-white border-slate-950 hover:bg-slate-800"
               />
             )}
           </div>
@@ -266,7 +345,7 @@ export function EnterpriseStorefront({
             className="absolute inset-0 h-full w-full object-cover opacity-35"
           />
         )}
-        <div className="absolute inset-0 bg-gradient-to-r from-slate-950 via-slate-950/85 to-slate-950/45" />
+        <div className="absolute inset-0 bg-gradient-to-r from-slate-950/75 via-slate-950/55 to-slate-950/75" />
         <div
           className="absolute inset-0 opacity-25"
           style={{
@@ -329,81 +408,30 @@ export function EnterpriseStorefront({
             </h2>
           </div>
 
-          <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              <label className="space-y-1 text-xs font-semibold uppercase tracking-[0.12em] text-slate-500 sm:col-span-2">
-                Search (Make / Model / Year)
-                <span className="relative block">
-                  <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  <input
-                    value={query}
-                    onChange={(event) => setQuery(event.target.value)}
-                    placeholder="Try Toyota Prado 2019"
-                    className="h-11 w-full rounded-xl border border-slate-200 pl-10 pr-3 text-sm normal-case tracking-normal text-slate-900 outline-none transition focus:border-[var(--brand-primary)]"
-                  />
-                </span>
-              </label>
-              <label className="space-y-1 text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">
-                Min Price (KSh)
-                <input
-                  type="number"
-                  min="0"
-                  value={minPrice}
-                  onChange={(event) => setMinPrice(event.target.value)}
-                  className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm normal-case tracking-normal text-slate-900 outline-none transition focus:border-[var(--brand-primary)]"
-                />
-              </label>
-              <label className="space-y-1 text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">
-                Max Price (KSh)
-                <input
-                  type="number"
-                  min="0"
-                  value={maxPrice}
-                  onChange={(event) => setMaxPrice(event.target.value)}
-                  className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm normal-case tracking-normal text-slate-900 outline-none transition focus:border-[var(--brand-primary)]"
-                />
-              </label>
-              <FilterSelect
-                label="Color"
-                value={color}
-                options={colors}
-                onChange={setColor}
-              />
-              <label className="space-y-1 text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">
-                Max Mileage (km)
-                <input
-                  type="number"
-                  min="0"
-                  value={maxMileage}
-                  onChange={(event) => setMaxMileage(event.target.value)}
-                  className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm normal-case tracking-normal text-slate-900 outline-none transition focus:border-[var(--brand-primary)]"
-                />
-              </label>
-              <FilterSelect
-                label="Body Type"
-                value={bodyType}
-                options={bodyTypes}
-                onChange={setBodyType}
-              />
-              <FilterSelect
-                label="Fuel"
-                value={fuel}
-                options={fuels}
-                onChange={setFuel}
-              />
-              <FilterSelect
-                label="Drive"
-                value={drive}
-                options={drives}
-                onChange={setDrive}
-              />
-            </div>
-          </div>
+          <button
+            type="button"
+            onClick={() => setMobileFiltersOpen(true)}
+            className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-slate-950 px-5 text-sm font-bold text-white shadow-sm lg:hidden"
+          >
+            <SlidersHorizontal className="h-5 w-5" />
+            Filter Your Search
+          </button>
 
-          <p className="mt-6 text-sm font-semibold text-slate-500">
-            {results.length} {results.length === 1 ? "vehicle" : "vehicles"} found
-          </p>
-          <div className="mt-5 grid gap-6 md:grid-cols-2 xl:grid-cols-3">
+          <div className="mt-5 flex items-start gap-8">
+            <aside className="hidden lg:block lg:w-72 lg:shrink-0">
+              <div className="sticky top-24 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
+                <h3 className="mb-5 font-display text-xl font-bold">
+                  Filter vehicles
+                </h3>
+                {filterControls}
+              </div>
+            </aside>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-semibold text-slate-500">
+                {results.length}{" "}
+                {results.length === 1 ? "vehicle" : "vehicles"} found
+              </p>
+              <div className="mt-5 grid gap-6 md:grid-cols-2 xl:grid-cols-3">
             {results.map((vehicle) => {
               const whatsapp = vehicleWhatsAppUrl(
                 yard.whatsapp_phone,
@@ -469,12 +497,14 @@ export function EnterpriseStorefront({
                 </article>
               );
             })}
-          </div>
-          {results.length === 0 && (
-            <div className="mt-5 rounded-3xl border border-dashed border-slate-300 p-10 text-center text-slate-500">
-              No vehicles match those filters.
+              </div>
+              {results.length === 0 && (
+                <div className="mt-5 rounded-3xl border border-dashed border-slate-300 p-10 text-center text-slate-500">
+                  No vehicles match those filters.
+                </div>
+              )}
             </div>
-          )}
+          </div>
         </section>
 
         <section className="bg-slate-100">
@@ -510,6 +540,7 @@ export function EnterpriseStorefront({
                       <p className="font-bold">{review.name}</p>
                       <p className="text-sm text-slate-500">{review.location}</p>
                     </footer>
+
                   </blockquote>
                 ))}
               </div>
@@ -583,6 +614,42 @@ export function EnterpriseStorefront({
           </div>
         </div>
       </footer>
+
+      <div
+        className={`fixed inset-0 z-[70] lg:hidden ${mobileFiltersOpen ? "pointer-events-auto" : "pointer-events-none"}`}
+        aria-hidden={!mobileFiltersOpen}
+      >
+        <button
+          type="button"
+          aria-label="Close vehicle filters"
+          onClick={() => setMobileFiltersOpen(false)}
+          className={`absolute inset-0 bg-slate-950/50 transition-opacity ${mobileFiltersOpen ? "opacity-100" : "opacity-0"}`}
+        />
+        <aside
+          className={`absolute inset-y-0 left-0 w-[min(90vw,22rem)] overflow-y-auto bg-white p-5 shadow-2xl transition-transform ${mobileFiltersOpen ? "translate-x-0" : "-translate-x-full"}`}
+        >
+          <div className="mb-5 flex items-center justify-between">
+            <h3 className="font-display text-xl font-bold">Filter vehicles</h3>
+            <button
+              type="button"
+              aria-label="Close vehicle filters"
+              onClick={() => setMobileFiltersOpen(false)}
+              className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-slate-200"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+          {filterControls}
+          <button
+            type="button"
+            onClick={() => setMobileFiltersOpen(false)}
+            className="mt-6 h-12 w-full rounded-xl bg-slate-950 text-sm font-bold text-white"
+          >
+            Show {results.length}{" "}
+            {results.length === 1 ? "vehicle" : "vehicles"}
+          </button>
+        </aside>
+      </div>
 
       <div className="fixed bottom-5 right-5 z-50 flex flex-col gap-3">
         {whatsappUrl && (
