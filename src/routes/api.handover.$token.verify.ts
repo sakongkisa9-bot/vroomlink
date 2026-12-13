@@ -54,6 +54,7 @@ async function verifyBuyerOtp({
           expired: boolean;
           buyer_name: string;
           yard_name: string;
+          yard_slug: string;
           brand: string;
           model: string;
           year: number;
@@ -65,7 +66,8 @@ async function verifyBuyerOtp({
         }[]
       >`
         select r.id, r.otp_hash, r.attempts, r.expires_at <= now() as expired,
-          r.buyer_name, d.showroom_name as yard_name, c.brand, c.model, c.year,
+          r.buyer_name, d.showroom_name as yard_name, d.slug as yard_slug,
+          c.brand, c.model, c.year,
           c.chassis_number, c.registration_number, vs.sold_at::text,
           vs.logbook_transfer_status
         from logbook_release_otps r
@@ -105,6 +107,7 @@ async function verifyBuyerOtp({
         receipt: {
           buyerName: release.buyer_name,
           yardName: release.yard_name,
+          yardSlug: release.yard_slug,
           vehicle: `${release.year} ${release.brand} ${release.model}`,
           chassisNumber: release.chassis_number || "Not recorded",
           registration: release.registration_number || "Not recorded",

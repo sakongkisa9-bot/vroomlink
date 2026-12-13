@@ -196,6 +196,29 @@ export const createBookingDeposit = createServerFn({ method: "POST" })
     });
   });
 
+const publicCustomerRatingSchema = z.object({
+    yardSlug: publicYardSchema.shape.slug,
+    name: z.string().trim().min(1).max(100),
+    rating: z.number().int().min(1).max(5),
+    comment: z.string().trim().max(500),
+});
+
+export const submitPublicCustomerRating = createServerFn({ method: "POST" })
+    .middleware([requireRailwaySystemActiveMiddleware])
+    .inputValidator((input: z.input<typeof publicCustomerRatingSchema>) =>
+      publicCustomerRatingSchema.parse(input),
+    )
+    .handler(async ({ data }) => {
+      const { createRailwayCustomerRating } =
+        await import("./railway.server");
+      return createRailwayCustomerRating({
+        yardSlug: data.yardSlug,
+        name: data.name,
+        rating: data.rating,
+        comment: data.comment,
+      });
+    });
+
 export const registerPublicYardBuyer = createServerFn({ method: "POST" })
     .middleware([requireRailwaySystemActiveMiddleware])
     .inputValidator((input: z.input<typeof buyerRegistrationSchema>) =>

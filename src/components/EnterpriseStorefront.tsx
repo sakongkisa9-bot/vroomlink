@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { YardLogo } from "@/components/YardLogo";
 import { PortalAuthControl } from "@/components/PortalAuthControl";
+import { EnterpriseVehicleDetailModal } from "@/components/EnterpriseVehicleDetailModal";
 import { authClient } from "@/integrations/auth-client";
 import { resolveAuthenticatedPortalAccess } from "@/lib/railway-admin.functions";
 import type { PublicVehicle, PublicYard } from "@/lib/catalog.types";
@@ -24,6 +25,8 @@ import { formatKsh, formatKenyaWhatsAppNumber } from "@/lib/format";
 type EnterpriseStorefrontProps = {
   yard: PublicYard;
   vehicles: PublicVehicle[];
+  referral?: string;
+  brokerPhone?: string | null;
 };
 
 type FilterSelectProps = {
@@ -71,6 +74,8 @@ function vehicleWhatsAppUrl(
 export function EnterpriseStorefront({
   yard,
   vehicles,
+  referral,
+  brokerPhone,
 }: EnterpriseStorefrontProps) {
   const { data: session } = authClient.useSession();
   const { customDomainYard } = useRouteContext({ from: "__root__" });
@@ -86,6 +91,9 @@ export function EnterpriseStorefront({
   const [bodyType, setBodyType] = useState("All");
   const [fuel, setFuel] = useState("All");
   const [drive, setDrive] = useState("All");
+  const [selectedVehicle, setSelectedVehicle] = useState<PublicVehicle | null>(
+    null,
+  );
 
   useEffect(() => {
     if (!session) {
@@ -251,6 +259,14 @@ export function EnterpriseStorefront({
       </nav>
 
       <header id="top" className="relative overflow-hidden bg-slate-950">
+        {yard.hero_bg_url && (
+          <img
+            src={yard.hero_bg_url}
+            alt=""
+            className="absolute inset-0 h-full w-full object-cover opacity-35"
+          />
+        )}
+        <div className="absolute inset-0 bg-gradient-to-r from-slate-950 via-slate-950/85 to-slate-950/45" />
         <div
           className="absolute inset-0 opacity-25"
           style={{
@@ -274,7 +290,7 @@ export function EnterpriseStorefront({
             <div className="mt-8 flex flex-wrap gap-3">
               <a
                 href="#inventory"
-                className="enterprise-lift rounded-full bg-[var(--brand-primary)] px-6 py-3 font-semibold text-slate-950"
+                className="enterprise-primary-shimmer enterprise-lift rounded-full bg-[var(--brand-primary)] px-6 py-3 font-semibold text-slate-950"
               >
                 Explore available cars
               </a>
@@ -397,7 +413,16 @@ export function EnterpriseStorefront({
               return (
                 <article
                   key={vehicle.id}
-                  className="enterprise-lift overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm"
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setSelectedVehicle(vehicle)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      setSelectedVehicle(vehicle);
+                    }
+                  }}
+                  className="enterprise-shimmer enterprise-lift cursor-pointer overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm"
                 >
                   {vehicle.images[0] ? (
                     <img
@@ -433,7 +458,8 @@ export function EnterpriseStorefront({
                         href={whatsapp}
                         target="_blank"
                         rel="noreferrer"
-                        className="mt-5 flex h-11 items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] font-semibold text-slate-950 transition hover:brightness-110"
+                        onClick={(event) => event.stopPropagation()}
+                        className="enterprise-primary-shimmer mt-5 flex h-11 items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] font-semibold text-slate-950 transition hover:brightness-110"
                       >
                         <MessageCircle className="h-4 w-4" />
                         Ask about this car
@@ -459,21 +485,34 @@ export function EnterpriseStorefront({
             <h2 className="mt-2 font-display text-3xl font-bold">
               Trusted by Kenyan buyers
             </h2>
-            <div className="mt-8 grid gap-5 md:grid-cols-3">
-              {(yard.testimonials_json ?? []).map((review, index) => (
-                <blockquote
-                  key={`${review.name}-${index}`}
-                  className="enterprise-lift rounded-3xl border border-slate-200 bg-white p-6"
-                >
-                  <p className="text-lg leading-8 text-slate-700">
-                    “{review.quote}”
-                  </p>
-                  <footer className="mt-5">
-                    <p className="font-bold">{review.name}</p>
-                    <p className="text-sm text-slate-500">{review.location}</p>
-                  </footer>
-                </blockquote>
-              ))}
+            <div className="enterprise-marquee mt-8 overflow-hidden">
+              <div className="enterprise-marquee-track flex w-max gap-5">
+                {[
+                  ...(yard.testimonials_json ?? []),
+                  ...(yard.testimonials_json ?? []),
+                ].map((review, index) => (
+                  <blockquote
+                    key={`${review.name}-${index}`}
+                    className="enterprise-testimonial enterprise-lift w-[320px] shrink-0 rounded-3xl border border-slate-200 bg-white p-6"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
+                        Verified Customer ✓
+                      </span>
+                      <span className="text-sm font-bold text-amber-500">
+                        {review.rating ?? 5} ★
+                      </span>
+                    </div>
+                    <p className="mt-4 text-lg leading-8 text-slate-700">
+                      “{review.quote}”
+                    </p>
+                    <footer className="mt-5">
+                      <p className="font-bold">{review.name}</p>
+                      <p className="text-sm text-slate-500">{review.location}</p>
+                    </footer>
+                  </blockquote>
+                ))}
+              </div>
             </div>
           </div>
         </section>
@@ -580,6 +619,15 @@ export function EnterpriseStorefront({
           </a>
         )}
       </div>
+      {selectedVehicle && (
+        <EnterpriseVehicleDetailModal
+          vehicle={selectedVehicle}
+          yard={yard}
+          referral={referral}
+          brokerPhone={brokerPhone}
+          onClose={() => setSelectedVehicle(null)}
+        />
+      )}
     </div>
   );
 }

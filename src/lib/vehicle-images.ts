@@ -181,6 +181,53 @@ export async function uploadYardLogo(file: File): Promise<string> {
   return payload.url;
 }
 
+export async function prepareImageDataUrl(
+  file: File,
+  maxDimension: number,
+  quality = 0.86,
+): Promise<string> {
+  if (!file.type.startsWith("image/")) {
+    throw new Error("Choose a valid image file.");
+  }
+
+  const sourceUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") resolve(reader.result);
+      else reject(new Error("The selected image could not be read."));
+    };
+    reader.onerror = () =>
+      reject(new Error("The selected image could not be read."));
+    reader.readAsDataURL(file);
+  });
+
+  const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const element = new Image();
+    element.onload = () => resolve(element);
+    element.onerror = () =>
+      reject(new Error("The selected image could not be opened."));
+    element.src = sourceUrl;
+  });
+
+  const scale = Math.min(
+    1,
+    maxDimension / Math.max(image.naturalWidth, image.naturalHeight),
+  );
+  const width = Math.max(1, Math.round(image.naturalWidth * scale));
+  const height = Math.max(1, Math.round(image.naturalHeight * scale));
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("This browser cannot resize the image.");
+  context.drawImage(image, 0, 0, width, height);
+
+  const preferredType = file.type === "image/png" ? "image/png" : "image/webp";
+  const dataUrl = canvas.toDataURL(preferredType, quality);
+  if (dataUrl.startsWith(`data:${preferredType}`)) return dataUrl;
+  return canvas.toDataURL("image/jpeg", quality);
+}
+
 export async function uploadVehicleImages(
   files: File[],
   yardId?: string,

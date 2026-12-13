@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { DealershipLogoUpload } from "@/components/DealershipLogoUpload";
+import { HeroBackgroundUpload } from "@/components/HeroBackgroundUpload";
 import { completeEnterpriseSetup } from "@/lib/railway-admin.functions";
 
 const inputClass =
@@ -10,6 +11,7 @@ const inputClass =
 export function EnterpriseSetupWizard({
   yardName,
   logoUrl,
+  heroBgUrl,
   brandColor,
   heroTagline,
   aboutStory,
@@ -22,6 +24,7 @@ export function EnterpriseSetupWizard({
 }: {
   yardName: string;
   logoUrl: string | null;
+  heroBgUrl: string | null;
   brandColor: string;
   heroTagline: string | null;
   aboutStory: string | null;
@@ -35,6 +38,7 @@ export function EnterpriseSetupWizard({
   const saveSetup = useServerFn(completeEnterpriseSetup);
   const [step, setStep] = useState(0);
   const [logo, setLogo] = useState(logoUrl ?? "");
+  const [heroBg, setHeroBg] = useState(heroBgUrl);
   const [color, setColor] = useState(brandColor);
   const [headline, setHeadline] = useState(heroTagline ?? "");
   const [about, setAbout] = useState(aboutStory ?? "");
@@ -52,6 +56,7 @@ export function EnterpriseSetupWizard({
       await saveSetup({
         data: {
           logoUrl: logo.trim() || null,
+          heroBgUrl: heroBg,
           brandColor: color,
           heroTagline: headline.trim() || null,
           aboutStory: about.trim() || null,
@@ -129,6 +134,15 @@ export function EnterpriseSetupWizard({
               />
               <span className="font-mono text-xs text-slate-500">{color}</span>
             </label>
+            <div className="sm:col-span-2">
+              <p className="mb-2 text-sm font-semibold text-slate-800">
+                Hero Background Photo
+              </p>
+              <HeroBackgroundUpload
+                imageUrl={heroBg}
+                onChange={setHeroBg}
+              />
+            </div>
             <label className="block space-y-1.5 text-sm font-semibold text-slate-800 sm:col-span-2">
               Welcome Headline / Tagline
               <input

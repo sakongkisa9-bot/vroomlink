@@ -698,6 +698,7 @@ export function DealerWorkspace({
               <EnterpriseSetupWizard
                 yardName={liveDashboard.yardName}
                 logoUrl={liveDashboard.logoUrl}
+                heroBgUrl={liveDashboard.heroBgUrl}
                 brandColor={liveDashboard.brandColor}
                 heroTagline={liveDashboard.heroTagline}
                 aboutStory={liveDashboard.aboutStory}
@@ -838,6 +839,7 @@ export function DealerWorkspace({
               customDomain={liveDashboard.customDomain}
               customDomainAllowed={liveDashboard.allowCustomDomain}
               logoUrl={liveDashboard.logoUrl}
+              heroBgUrl={liveDashboard.heroBgUrl}
               brandColor={liveDashboard.brandColor}
               heroTagline={liveDashboard.heroTagline}
               aboutStory={liveDashboard.aboutStory}

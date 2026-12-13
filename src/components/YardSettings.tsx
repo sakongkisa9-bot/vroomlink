@@ -3,6 +3,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { toast } from "sonner";
 import { DealershipLogoUpload } from "@/components/DealershipLogoUpload";
+import { HeroBackgroundUpload } from "@/components/HeroBackgroundUpload";
 import {
   Dialog,
   DialogContent,
@@ -301,6 +302,7 @@ export function YardSettings({
   customDomain,
   customDomainAllowed,
   logoUrl,
+  heroBgUrl,
   brandColor,
   heroTagline,
   aboutStory,
@@ -319,6 +321,7 @@ export function YardSettings({
   customDomain: string | null;
   customDomainAllowed: boolean;
   logoUrl: string | null;
+  heroBgUrl: string | null;
   brandColor: string;
   heroTagline: string | null;
   aboutStory: string | null;
@@ -365,6 +368,7 @@ export function YardSettings({
   const [savingDomain, setSavingDomain] = useState(false);
   const [brandModalOpen, setBrandModalOpen] = useState(false);
   const [logo, setLogo] = useState(logoUrl ?? "");
+  const [heroBg, setHeroBg] = useState(heroBgUrl);
   const [color, setColor] = useState(brandColor);
   const [hero, setHero] = useState(heroTagline ?? "");
   const [about, setAbout] = useState(aboutStory ?? "");
@@ -404,6 +408,7 @@ export function YardSettings({
 
   useEffect(() => {
     setLogo(logoUrl ?? "");
+    setHeroBg(heroBgUrl);
     setColor(brandColor);
     setHero(heroTagline ?? "");
     setAbout(aboutStory ?? "");
@@ -417,6 +422,7 @@ export function YardSettings({
     setFaqs(faqsJson.length ? faqsJson : defaultFaqs);
   }, [
     logoUrl,
+    heroBgUrl,
     brandColor,
     heroTagline,
     aboutStory,
@@ -569,6 +575,7 @@ export function YardSettings({
               void saveBranding({
                 data: {
                   logoUrl: logo.trim() || null,
+                  heroBgUrl: heroBg,
                   brandColor: color,
                   heroTagline: hero.trim() || null,
                   aboutStory: about.trim() || null,
@@ -633,6 +640,14 @@ export function YardSettings({
             {color}
           </span>
         </label>
+        <div className="space-y-2">
+          <p className="text-sm font-medium">Hero Background Photo</p>
+          <HeroBackgroundUpload
+            imageUrl={heroBg}
+            onChange={setHeroBg}
+            disabled={!customDomainAllowed}
+          />
+        </div>
         <label className="block space-y-1.5 text-sm font-medium">
           Hero Tagline
           <input

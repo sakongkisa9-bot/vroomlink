@@ -259,7 +259,7 @@ export async function getRailwayPublicYardMarketplace(slug: string): Promise<{
   return withRailwayTransaction({}, async (transaction) => {
     const [yard] = await transaction<PublicYard[]>`
       select d.slug, d.showroom_name as name, d.location, d.logo_url,
-        d.brand_color, d.plan_tier, d.hero_tagline, d.about_story,
+        d.brand_color, d.plan_tier, d.hero_bg_url, d.hero_tagline, d.about_story,
         d.physical_address, d.dealership_terms,
         d.instagram_url, d.tiktok_url, d.testimonials_json, d.faqs_json,
         (
@@ -549,6 +549,7 @@ export async function createRailwayBookingDeposit(input: {
         where c.id = ${input.vehicleId}
       `;
     }
+
     return {
       reference: deposit.id.slice(0, 8).toUpperCase(),
       amount: safeKsh(deposit.amount_ksh, "booking deposit"),
@@ -570,6 +571,37 @@ export async function createRailwayBookingDeposit(input: {
     result.assignedWorkerIds,
   );
   return { reference: result.reference, amount: result.amount };
+}
+
+export async function createRailwayCustomerRating(input: {
+  yardSlug: string;
+  name: string;
+  rating: number;
+  comment: string;
+}): Promise<{ saved: true }> {
+  return withRailwayTransaction({}, async (transaction) => {
+    const [dealer] = await transaction<{ id: string }[]>`
+      update dealers
+      set testimonials_json = testimonials_json || jsonb_build_array(
+        jsonb_build_object(
+          'name', ${input.name},
+          'location', 'Verified buyer',
+          'quote', ${input.comment || "Verified buyer rating."},
+          'rating', ${input.rating}
+        )
+      ),
+      updated_at = now()
+      where slug = ${input.yardSlug}
+        and is_active
+        and is_system_active()
+        and subscription_status in ('trial', 'active')
+        and (coalesce(current_period_end, subscription_expires_at) > now()
+          or (subscription_status = 'active' and current_period_end is null))
+      returning id
+    `;
+    if (!dealer) throw new Error("This yard is not available.");
+    return { saved: true };
+  });
 }
 
 export async function createRailwayBuyerRegistration(input: {

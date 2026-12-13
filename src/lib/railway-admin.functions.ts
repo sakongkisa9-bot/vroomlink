@@ -193,7 +193,7 @@ const yardBrandingSchema = z.object({
   logoUrl: z
     .string()
     .trim()
-    .max(2048)
+    .max(2_000_000)
     .nullable()
     .superRefine((value, context) => {
       if (!value) return;
@@ -203,6 +203,7 @@ const yardBrandingSchema = z.object({
         )
       )
         return;
+      if (/^data:image\/(?:jpeg|png|webp);base64,/i.test(value)) return;
       try {
         const url = new URL(value);
         if (url.protocol === "https:" || url.protocol === "http:") return;
@@ -212,6 +213,25 @@ const yardBrandingSchema = z.object({
       context.addIssue({
         code: "custom",
         message: "Enter an HTTP(S) URL or upload a logo image.",
+      });
+    }),
+  heroBgUrl: z
+    .string()
+    .trim()
+    .max(2_000_000)
+    .nullable()
+    .superRefine((value, context) => {
+      if (!value) return;
+      if (/^data:image\/(?:jpeg|png|webp);base64,/i.test(value)) return;
+      try {
+        const url = new URL(value);
+        if (url.protocol === "https:" || url.protocol === "http:") return;
+      } catch {
+        // Report invalid URLs through the schema issue below.
+      }
+      context.addIssue({
+        code: "custom",
+        message: "Enter an HTTP(S) URL or upload a hero photo.",
       });
     }),
   brandColor: z
@@ -237,6 +257,7 @@ const yardBrandingSchema = z.object({
         name: z.string().trim().min(1).max(100),
         location: z.string().trim().min(1).max(100),
         quote: z.string().trim().min(1).max(500),
+        rating: z.number().int().min(1).max(5).optional(),
       }),
     )
     .max(20),
@@ -389,6 +410,7 @@ const whatsappContactSchema = z
   );
 const enterpriseSetupSchema = z.object({
   logoUrl: yardBrandingSchema.shape.logoUrl,
+  heroBgUrl: yardBrandingSchema.shape.heroBgUrl,
   brandColor: yardBrandingSchema.shape.brandColor,
   heroTagline: yardBrandingSchema.shape.heroTagline,
   aboutStory: yardBrandingSchema.shape.aboutStory,
@@ -1239,6 +1261,7 @@ export const updateYardBranding = createServerFn({ method: "POST" })
       await transaction`
         update dealers
         set logo_url = ${data.logoUrl},
+          hero_bg_url = ${data.heroBgUrl},
           brand_color = ${data.brandColor},
           hero_tagline = ${data.heroTagline},
           about_story = ${data.aboutStory},
@@ -1255,6 +1278,7 @@ export const updateYardBranding = createServerFn({ method: "POST" })
       return {
         yardId,
         logoUrl: data.logoUrl,
+        heroBgUrl: data.heroBgUrl,
         brandColor: data.brandColor,
         heroTagline: data.heroTagline,
         aboutStory: data.aboutStory,
@@ -1296,6 +1320,7 @@ export const updateYardBranding = createServerFn({ method: "POST" })
         await transaction`
           update dealers set
             logo_url = ${data.logoUrl},
+            hero_bg_url = ${data.heroBgUrl},
             brand_color = ${data.brandColor},
             hero_tagline = ${data.heroTagline},
             about_story = ${data.aboutStory},
@@ -3248,6 +3273,7 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
           custom_domain: string | null;
           logo_url: string | null;
           brand_color: string;
+          hero_bg_url: string | null;
           hero_tagline: string | null;
           about_story: string | null;
           physical_address: string | null;
@@ -3258,6 +3284,7 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
             name: string;
             location: string;
             quote: string;
+            rating?: number;
           }[];
           faqs_json: { question: string; answer: string }[];
           enterprise_setup_completed: boolean;
@@ -3272,7 +3299,8 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
       >`
         select showroom_name, slug, plan_tier, scheduled_plan_tier, custom_domain,
           logo_url, brand_color, hero_tagline, about_story, physical_address,
-          dealership_terms, instagram_url, tiktok_url, testimonials_json, faqs_json,
+          dealership_terms, hero_bg_url, instagram_url, tiktok_url,
+          testimonials_json, faqs_json,
           enterprise_setup_completed,
           deposit_enabled, deposit_amount_kes::text,
           payment_method, payment_number, payment_account, payment_account_name,
@@ -3695,6 +3723,7 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
         planTier: effectiveTier,
         customDomain: dealer.custom_domain,
         logoUrl: dealer.logo_url,
+        heroBgUrl: dealer.hero_bg_url,
         brandColor: dealer.brand_color,
         heroTagline: dealer.hero_tagline,
         aboutStory: dealer.about_story,

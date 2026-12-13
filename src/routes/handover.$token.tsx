@@ -1,9 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useState, type FormEvent } from "react";
+import { BuyerRatingPrompt } from "@/components/BuyerRatingPrompt";
 
 type Receipt = {
   buyerName: string;
   yardName: string;
+  yardSlug: string;
   vehicle: string;
   chassisNumber: string;
   registration: string;
@@ -204,6 +206,12 @@ function HandoverPage() {
                     ? "Preparing download…"
                     : "Download Official Logbook"}
               </button>
+            </div>
+            <div className="mt-5 border-t pt-5">
+              <BuyerRatingPrompt
+                yardSlug={receipt.yardSlug}
+                buyerName={receipt.buyerName}
+              />
             </div>
           </section>
         )}

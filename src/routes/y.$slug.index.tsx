@@ -229,7 +229,14 @@ function PublicYardShowroom() {
   if (!yard) return null;
 
   if (yard.plan_tier === "enterprise") {
-    return <EnterpriseStorefront yard={yard} vehicles={vehicles} />;
+    return (
+      <EnterpriseStorefront
+        yard={yard}
+        vehicles={vehicles}
+        referral={referral}
+        brokerPhone={brokerPhone}
+      />
+    );
   }
 
   return (

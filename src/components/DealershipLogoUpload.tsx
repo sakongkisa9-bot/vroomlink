@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { toast } from "sonner";
 import { YardLogo } from "@/components/YardLogo";
-import { uploadYardLogo } from "@/lib/vehicle-images";
+import { prepareImageDataUrl } from "@/lib/vehicle-images";
 
 export function DealershipLogoUpload({
   logoUrl,
@@ -23,7 +23,7 @@ export function DealershipLogoUpload({
     }
     setUploading(true);
     try {
-      onChange(await uploadYardLogo(file));
+      onChange(await prepareImageDataUrl(file, 400));
       toast.success("Dealership logo uploaded.");
     } catch (error) {
       toast.error(

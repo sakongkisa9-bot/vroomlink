@@ -5,6 +5,7 @@ export type PublicYard = {
   name: string;
   location: string;
   logo_url?: string | null;
+  hero_bg_url?: string | null;
   brand_color?: string;
   plan_tier?: PlanTier;
   vehicle_count: number;
@@ -30,6 +31,7 @@ export type CustomerRecommendation = {
   name: string;
   location: string;
   quote: string;
+  rating?: number;
 };
 
 export type StorefrontFaq = {
