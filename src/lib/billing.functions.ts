@@ -29,7 +29,7 @@ const checkoutSchema = z.object({
     .transform((value) => value?.replace(/^www\./, "")),
 });
 const enterpriseRequestSchema = z.object({
-  customDomain: checkoutSchema.shape.customDomain.unwrap(),
+  customDomain: z.string().trim().min(1),
 });
 const scheduleSchema = z.object({ planTier });
 
