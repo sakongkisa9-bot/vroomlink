@@ -34,6 +34,7 @@ type CheckoutDetails = {
   setupFeeTotal: number;
   depositPaid: number;
   monthlyFee: number;
+  customDomain?: string;
   phone?: string;
 };
 
@@ -45,6 +46,7 @@ export async function startBillingCheckoutForUser(
     provider: BillingProvider;
     phone?: string;
     billingEmail?: string;
+    customDomain?: string;
   },
   user: { userId: string; workerEmail: string },
 ) {
@@ -92,13 +94,21 @@ export async function startBillingCheckoutForUser(
       owner.setup_deposit_paid_kes,
       owner.setup_fee_paid,
     );
+    const customDomain =
+      input.planTier === "enterprise"
+        ? normalizeCustomDomain(input.customDomain)
+        : input.customDomain
+          ? normalizeCustomDomain(input.customDomain)
+          : undefined;
     const setupFee = breakdown.remainingSetupKes;
     const amountKsh = breakdown.totalDueTodayKes;
     const [attempt] = await transaction<{ id: string }[]>`
       insert into billing_payment_attempts (
-        yard_id, provider, plan_tier, amount_kes, setup_fee_component_kes
+        yard_id, provider, plan_tier, amount_kes, setup_fee_component_kes,
+        custom_domain
       ) values (
-        ${owner.dealer_id}, ${input.provider}, ${input.planTier}, ${amountKsh}, ${setupFee}
+        ${owner.dealer_id}, ${input.provider}, ${input.planTier}, ${amountKsh},
+        ${setupFee}, ${customDomain ?? null}
       ) returning id
     `;
     if (!attempt) throw new Error("Could not create the billing checkout.");
@@ -115,10 +125,26 @@ export async function startBillingCheckoutForUser(
       setupFeeTotal: breakdown.setupFeeKes,
       depositPaid: breakdown.depositPaidKes,
       monthlyFee: breakdown.firstMonthKes,
+      ...(customDomain ? { customDomain } : {}),
       ...(input.phone ? { phone: input.phone } : {}),
     };
   });
   return initializeBillingPayment(input.provider, checkout);
+}
+
+function normalizeCustomDomain(value?: string) {
+  if (!value) throw new Error("Enter the custom domain for Enterprise.");
+  const normalized = value
+    .trim()
+    .toLowerCase()
+    .replace(/^www\./, "");
+  if (
+    !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(
+      normalized,
+    )
+  )
+    throw new Error("Enter a valid custom domain name.");
+  return normalized;
 }
 
 function normalizeMpesaPhone(value: string) {
@@ -280,6 +306,7 @@ export async function initializeBillingPayment(
             yard_id: checkout.dealerId,
             yard_slug: checkout.yardSlug,
             plan_tier: checkout.targetTier,
+            custom_domain: checkout.customDomain ?? null,
             setup_fee_kes: checkout.setupFee,
             setup_fee_total_kes: checkout.setupFeeTotal,
             deposit_paid_kes: checkout.depositPaid,
@@ -352,11 +379,16 @@ export async function completeBillingAttempt(input: {
         status: string;
         email: string;
         showroom_name: string;
+        location: string;
+        whatsapp_phone: string;
+        owner_name: string;
+        custom_domain: string | null;
       }[]
     >`
       select a.id, a.yard_id, a.plan_tier, a.amount_kes::text,
         a.setup_fee_component_kes::text, a.status,
-        w.email, d.showroom_name
+        w.email, d.showroom_name, d.location, d.whatsapp_phone,
+        w.full_name as owner_name, a.custom_domain
       from billing_payment_attempts a
       join dealers d on d.id = a.yard_id
       join workers w on w.dealer_id = d.id and w.workspace_role = 'OWNER' and w.is_active
@@ -410,19 +442,44 @@ export async function completeBillingAttempt(input: {
       ) returning id
     `;
     if (!invoice) throw new Error("Could not save the billing invoice.");
-    await transaction`
-      update dealers set
-        plan_tier = ${nextTier},
-        scheduled_plan_tier = null,
-        subscription_status = 'active',
-        current_period_end = ${periodEnd.toISOString()},
-        subscription_expires_at = ${periodEnd.toISOString()},
-        plan_locked_until = ${periodEnd.toISOString()},
-        setup_fee_paid = true,
-        billing_provider = ${input.provider},
-        updated_at = now()
-      where id = ${attempt.yard_id}
-    `;
+    if (nextTier === "enterprise") {
+      if (!attempt.custom_domain)
+        throw new Error("The Enterprise payment is missing its custom domain.");
+      await transaction`
+        insert into partnership_requests (
+          request_type, full_name, contact_name, email, phone, yard_name,
+          location, selected_plan_tier, dealer_id, custom_domain, notes, status
+        ) values (
+          'enterprise_upgrade', ${attempt.owner_name}, ${attempt.owner_name},
+          ${attempt.email}, ${attempt.whatsapp_phone}, ${attempt.showroom_name},
+          ${attempt.location}, 'enterprise', ${attempt.yard_id},
+          ${attempt.custom_domain}, 'Enterprise payment received; approval pending.',
+          'pending'
+        )
+        on conflict (dealer_id, request_type)
+          where status = 'pending' and request_type = 'enterprise_upgrade'
+        do update set
+          custom_domain = excluded.custom_domain,
+          notes = excluded.notes,
+          selected_plan_tier = excluded.selected_plan_tier,
+          location = excluded.location,
+          phone = excluded.phone
+      `;
+    } else {
+      await transaction`
+        update dealers set
+          plan_tier = ${nextTier},
+          scheduled_plan_tier = null,
+          subscription_status = 'active',
+          current_period_end = ${periodEnd.toISOString()},
+          subscription_expires_at = ${periodEnd.toISOString()},
+          plan_locked_until = ${periodEnd.toISOString()},
+          setup_fee_paid = true,
+          billing_provider = ${input.provider},
+          updated_at = now()
+        where id = ${attempt.yard_id}
+      `;
+    }
     return {
       to: attempt.email,
       invoiceNumber: invoiceNumberRow.invoice_number,
@@ -433,6 +490,7 @@ export async function completeBillingAttempt(input: {
       reference: input.providerReference,
       periodStart: periodStart.toISOString(),
       periodEnd: periodEnd.toISOString(),
+      pendingApproval: nextTier === "enterprise",
     };
   });
   if (result) await sendBillingReceipt(result);

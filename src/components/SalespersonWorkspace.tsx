@@ -365,6 +365,10 @@ export function SalespersonWorkspace({
     <PortalShell
       yardSlug={dashboard?.yardSlug}
       yardId={dashboard?.dealerId}
+      enterprise={dashboard?.planTier === "enterprise"}
+      yardName={dashboard?.yardName}
+      logoUrl={dashboard?.logoUrl}
+      brandColor={dashboard?.brandColor}
       title="Salesperson Workspace"
       description="Browse stock, share cars with buyers, submit deals for manager approval and track your commission."
     >

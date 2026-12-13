@@ -260,6 +260,7 @@ export async function getRailwayPublicYardMarketplace(slug: string): Promise<{
     const [yard] = await transaction<PublicYard[]>`
       select d.slug, d.showroom_name as name, d.location, d.logo_url,
         d.brand_color, d.plan_tier, d.hero_tagline, d.about_story,
+        d.physical_address, d.dealership_terms,
         d.instagram_url, d.tiktok_url, d.testimonials_json, d.faqs_json,
         (
           select w.email from workers w

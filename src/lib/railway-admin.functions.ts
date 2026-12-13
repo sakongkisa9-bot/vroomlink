@@ -219,6 +219,16 @@ const yardBrandingSchema = z.object({
     .regex(/^#[0-9a-fA-F]{6}$/, "Choose a valid six-digit hex color."),
   heroTagline: z.string().trim().max(180).nullable(),
   aboutStory: z.string().trim().max(3000).nullable(),
+  physicalAddress: z.string().trim().max(1000).nullable(),
+  dealershipTerms: z.string().trim().max(5000).nullable(),
+  whatsappPhone: z
+    .string()
+    .trim()
+    .max(24)
+    .refine(
+      (value) => value === "" || /^[+()\d\s-]+$/.test(value),
+      "Enter a valid phone number.",
+    ),
   instagramUrl: socialUrlSchema.nullable(),
   tiktokUrl: socialUrlSchema.nullable(),
   testimonialsJson: z
@@ -362,6 +372,32 @@ const phoneField = z
   .min(7)
   .max(24)
   .regex(/^[+()\d\s-]+$/, "Enter a valid phone number.");
+const whatsappContactSchema = z
+  .string()
+  .trim()
+  .max(2048)
+  .transform((value) => {
+    if (!/^https?:\/\//i.test(value)) return value;
+    return value.match(/(\d{7,15})/)?.[1] ?? value;
+  })
+  .refine(
+    (value) =>
+      value.length >= 7 &&
+      value.length <= 24 &&
+      /^[+()\d\s-]+$/.test(value),
+    "Enter a valid WhatsApp number or wa.me link.",
+  );
+const enterpriseSetupSchema = z.object({
+  logoUrl: yardBrandingSchema.shape.logoUrl,
+  brandColor: yardBrandingSchema.shape.brandColor,
+  heroTagline: yardBrandingSchema.shape.heroTagline,
+  aboutStory: yardBrandingSchema.shape.aboutStory,
+  physicalAddress: yardBrandingSchema.shape.physicalAddress,
+  dealershipTerms: yardBrandingSchema.shape.dealershipTerms,
+  whatsappPhone: whatsappContactSchema,
+  instagramUrl: yardBrandingSchema.shape.instagramUrl,
+  tiktokUrl: yardBrandingSchema.shape.tiktokUrl,
+});
 const partnershipRequestSchema = z.discriminatedUnion("requestType", [
   z.object({
     requestType: z.literal("yard_registration"),
@@ -404,6 +440,13 @@ const partnershipRequestStatusSchema = z.object({
   requestId: uuid,
   status: z.enum(["pending", "approved", "rejected"]),
   response: z.string().trim().max(1000),
+});
+const activateEnterpriseRequestSchema = z.object({
+  requestId: uuid,
+  customDomain: customDomainSchema.shape.customDomain.refine(
+    (value): value is string => value !== null,
+    "Enter a custom domain.",
+  ),
 });
 const submitDealSchema = z.object({
   carId: uuid,
@@ -1199,6 +1242,9 @@ export const updateYardBranding = createServerFn({ method: "POST" })
           brand_color = ${data.brandColor},
           hero_tagline = ${data.heroTagline},
           about_story = ${data.aboutStory},
+          physical_address = ${data.physicalAddress},
+          dealership_terms = ${data.dealershipTerms},
+          whatsapp_phone = ${data.whatsappPhone},
           instagram_url = ${data.instagramUrl},
           tiktok_url = ${data.tiktokUrl},
           testimonials_json = ${JSON.stringify(data.testimonialsJson)}::jsonb,
@@ -1212,6 +1258,9 @@ export const updateYardBranding = createServerFn({ method: "POST" })
         brandColor: data.brandColor,
         heroTagline: data.heroTagline,
         aboutStory: data.aboutStory,
+        physicalAddress: data.physicalAddress,
+        dealershipTerms: data.dealershipTerms,
+        whatsappPhone: data.whatsappPhone,
         instagramUrl: data.instagramUrl,
         tiktokUrl: data.tiktokUrl,
         testimonialsJson: data.testimonialsJson,
@@ -1219,6 +1268,49 @@ export const updateYardBranding = createServerFn({ method: "POST" })
       };
     });
   });
+
+  export const completeEnterpriseSetup = createServerFn({ method: "POST" })
+    .middleware([requireRailwayAuth, requireRailwaySystemActiveMiddleware])
+    .inputValidator((input: z.input<typeof enterpriseSetupSchema>) =>
+      enterpriseSetupSchema.parse(input),
+    )
+    .handler(async ({ data, context }) => {
+      const actor = principal(context);
+      return withRailwayTransaction(actor, async (transaction) => {
+        const dealerId = await resolveCurrentDealerId(
+          transaction,
+          actor.userId,
+          undefined,
+          ["OWNER", "YARD_MANAGER"],
+        );
+        await assertDealerWorker(transaction, dealerId, actor.userId, [
+          "OWNER",
+          "YARD_MANAGER",
+        ]);
+        const [dealer] = await transaction<{ plan_tier: PlanTier }[]>`
+          select plan_tier from dealers where id = ${dealerId} for update
+        `;
+        if (!dealer || dealer.plan_tier !== "enterprise")
+          throw new Error("Enterprise setup is only available for Enterprise yards.");
+
+        await transaction`
+          update dealers set
+            logo_url = ${data.logoUrl},
+            brand_color = ${data.brandColor},
+            hero_tagline = ${data.heroTagline},
+            about_story = ${data.aboutStory},
+            physical_address = ${data.physicalAddress},
+            dealership_terms = ${data.dealershipTerms},
+            whatsapp_phone = ${data.whatsappPhone},
+            instagram_url = ${data.instagramUrl},
+            tiktok_url = ${data.tiktokUrl},
+            enterprise_setup_completed = true,
+            updated_at = now()
+          where id = ${dealerId}
+        `;
+        return { dealerId, enterpriseSetupCompleted: true };
+      });
+    });
 
 export const updateYardStage = createServerFn({ method: "POST" })
   .middleware([requireRailwayAuth, requireRailwaySystemActiveMiddleware])
@@ -1457,10 +1549,13 @@ export const getBrokerDashboard = createServerFn({ method: "GET" })
           name: string;
           plan_tier: PlanTier;
           scheduled_plan_tier: PlanTier | null;
+          logo_url: string | null;
+          brand_color: string;
         }[]
       >`
         select id, slug, showroom_name as name, plan_tier,
-          scheduled_plan_tier from dealers where id = ${dealerId}
+          scheduled_plan_tier, logo_url, brand_color
+        from dealers where id = ${dealerId}
       `;
       if (!yard) throw new Error("The assigned car yard could not be found.");
       const effectiveTier = yard.scheduled_plan_tier ?? yard.plan_tier;
@@ -1640,6 +1735,8 @@ export const getBrokerDashboard = createServerFn({ method: "GET" })
         yardSlug: yard.slug,
         yardName: yard.name,
         planTier: effectiveTier,
+        logoUrl: yard.logo_url,
+        brandColor: yard.brand_color,
         yards,
         cars,
         leads,
@@ -2003,8 +2100,19 @@ export const getSalespersonDashboard = createServerFn({ method: "GET" })
       );
 
       const [dealer] = await transaction<
-        { showroom_name: string; slug: string }[]
-      >`select showroom_name, slug from dealers where id = ${dealerId}`;
+        {
+          showroom_name: string;
+          slug: string;
+          plan_tier: PlanTier;
+          scheduled_plan_tier: PlanTier | null;
+          logo_url: string | null;
+          brand_color: string;
+        }[]
+      >`
+        select showroom_name, slug, plan_tier, scheduled_plan_tier,
+          logo_url, brand_color
+        from dealers where id = ${dealerId}
+      `;
       if (!dealer) throw new Error("The assigned car yard could not be found.");
       const [self] = await transaction<
         { full_name: string; commission_rate_percent: string }[]
@@ -2162,6 +2270,9 @@ export const getSalespersonDashboard = createServerFn({ method: "GET" })
         commissionRatePercent: Number(self.commission_rate_percent),
         yardName: dealer.showroom_name,
         yardSlug: dealer.slug,
+        planTier: dealer.scheduled_plan_tier ?? dealer.plan_tier,
+        logoUrl: dealer.logo_url,
+        brandColor: dealer.brand_color,
         stages: [...stages],
         cars: [...cars],
         heldCarIds: held.map((row) => row.car_id),
@@ -3139,6 +3250,8 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
           brand_color: string;
           hero_tagline: string | null;
           about_story: string | null;
+          physical_address: string | null;
+          dealership_terms: string | null;
           instagram_url: string | null;
           tiktok_url: string | null;
           testimonials_json: {
@@ -3147,6 +3260,7 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
             quote: string;
           }[];
           faqs_json: { question: string; answer: string }[];
+          enterprise_setup_completed: boolean;
           deposit_enabled: boolean;
           deposit_amount_kes: string | null;
           payment_method: "paybill" | "till" | "pochi" | "phone";
@@ -3157,8 +3271,9 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
         }[]
       >`
         select showroom_name, slug, plan_tier, scheduled_plan_tier, custom_domain,
-          logo_url, brand_color, hero_tagline, about_story, instagram_url,
-          tiktok_url, testimonials_json, faqs_json,
+          logo_url, brand_color, hero_tagline, about_story, physical_address,
+          dealership_terms, instagram_url, tiktok_url, testimonials_json, faqs_json,
+          enterprise_setup_completed,
           deposit_enabled, deposit_amount_kes::text,
           payment_method, payment_number, payment_account, payment_account_name,
           whatsapp_phone
@@ -3583,10 +3698,13 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
         brandColor: dealer.brand_color,
         heroTagline: dealer.hero_tagline,
         aboutStory: dealer.about_story,
+        physicalAddress: dealer.physical_address,
+        dealershipTerms: dealer.dealership_terms,
         instagramUrl: dealer.instagram_url,
         tiktokUrl: dealer.tiktok_url,
         testimonialsJson: dealer.testimonials_json,
         faqsJson: dealer.faqs_json,
+        enterpriseSetupCompleted: dealer.enterprise_setup_completed,
         activeVehicleCount: activeInventory.active_vehicle_count,
         allowVideoUrl: billingPlan(effectiveTier).allowVideoUrl,
         allowCustomDomain: billingPlan(effectiveTier).allowCustomDomain,
@@ -4068,6 +4186,8 @@ export const getDeveloperDashboard = createServerFn({ method: "GET" })
             yard_name: string | null;
             location: string | null;
             selected_plan_tier: PlanTier | null;
+            dealer_id: string | null;
+            custom_domain: string | null;
             notes: string | null;
             status: "pending" | "approved" | "rejected";
             developer_response: string | null;
@@ -4075,7 +4195,8 @@ export const getDeveloperDashboard = createServerFn({ method: "GET" })
           }[]
         >`
           select id, request_type, contact_name, email, phone, yard_name, location,
-            selected_plan_tier, notes, status, developer_response, created_at::text
+            selected_plan_tier, dealer_id, custom_domain, notes, status,
+            developer_response, created_at::text
           from partnership_requests
           order by (status = 'pending') desc, created_at desc
           limit 100
@@ -4113,6 +4234,65 @@ export const updatePartnershipRequestStatus = createServerFn({ method: "POST" })
         `;
         if (!request) throw new Error("The application could not be found.");
         return { requestId: request.id, status: data.status };
+      },
+    );
+  });
+
+export const activateEnterpriseRequest = createServerFn({ method: "POST" })
+  .middleware([requireRailwayAuth])
+  .inputValidator((input: z.input<typeof activateEnterpriseRequestSchema>) =>
+    activateEnterpriseRequestSchema.parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    await assertSuperAdmin(context);
+    const actor = principal(context);
+    return withRailwayTransaction(
+      { ...actor, superAdmin: true, allowMaintenance: true },
+      async (transaction) => {
+        const [request] = await transaction<
+          {
+            dealer_id: string | null;
+            request_type: string;
+            status: string;
+          }[]
+        >`
+          select dealer_id, request_type, status
+          from partnership_requests
+          where id = ${data.requestId}
+          for update
+        `;
+        if (!request || request.request_type !== "enterprise_upgrade")
+          throw new Error("Enterprise activation request not found.");
+        if (request.status !== "pending")
+          throw new Error("This Enterprise activation request is no longer pending.");
+        if (!request.dealer_id)
+          throw new Error("This request is not linked to a yard.");
+
+        const [dealer] = await transaction<{ id: string }[]>`
+          update dealers set
+            plan_tier = 'enterprise',
+            scheduled_plan_tier = null,
+            custom_domain = ${data.customDomain},
+            custom_domain_verified = true,
+            enterprise_setup_completed = false,
+            updated_at = now()
+          where id = ${request.dealer_id}
+          returning id
+        `;
+        if (!dealer) throw new Error("The requested yard could not be found.");
+
+        await transaction`
+          update partnership_requests
+          set status = 'approved',
+              custom_domain = ${data.customDomain},
+              developer_response = 'Enterprise activated.'
+          where id = ${data.requestId}
+        `;
+        return {
+          requestId: data.requestId,
+          dealerId: dealer.id,
+          customDomain: data.customDomain,
+        };
       },
     );
   });

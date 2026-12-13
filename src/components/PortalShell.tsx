@@ -1,4 +1,9 @@
-import { useEffect, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { onMessage } from "firebase/messaging";
@@ -18,6 +23,10 @@ type PortalShellProps = {
   children: ReactNode;
   yardSlug?: string | undefined;
   yardId?: string | undefined;
+  enterprise?: boolean;
+  yardName?: string;
+  logoUrl?: string | null;
+  brandColor?: string;
 };
 
 type PushAlertsButtonProps = {
@@ -152,6 +161,10 @@ export function PortalShell({
   children,
   yardSlug,
   yardId,
+  enterprise = false,
+  yardName,
+  logoUrl,
+  brandColor = "#14b8a6",
 }: PortalShellProps) {
   useEffect(() => {
     let unsubscribe = () => {};
@@ -194,9 +207,21 @@ export function PortalShell({
     return () => unsubscribe();
   }, []);
 
+  const whiteLabelYard =
+    enterprise && yardSlug && yardName
+      ? { slug: yardSlug, name: yardName, logoUrl: logoUrl ?? null }
+      : undefined;
+
   return (
-    <div className="min-h-screen">
-      <SiteHeader />
+    <div
+      className={`min-h-screen ${enterprise ? "enterprise-workspace" : ""}`}
+      style={
+        enterprise
+          ? ({ "--yard-brand": brandColor } as CSSProperties)
+          : undefined
+      }
+    >
+      <SiteHeader whiteLabelYard={whiteLabelYard} />
       <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <div>

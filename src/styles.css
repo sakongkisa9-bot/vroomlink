@@ -273,6 +273,51 @@
     0 0 15px oklch(0.704 0.14 182 / 0.08);
 }
 
+.enterprise-workspace {
+  background: #f8fafc !important;
+  color: #0f172a;
+}
+
+.enterprise-workspace .vroom-card,
+.enterprise-workspace .bg-card {
+  background: #ffffff !important;
+  border-color: #e2e8f0 !important;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 0.08);
+}
+
+.enterprise-workspace .bg-background {
+  background: #ffffff !important;
+}
+
+.enterprise-workspace .text-foreground,
+.enterprise-workspace .text-slate-900,
+.enterprise-workspace .text-slate-950 {
+  color: #0f172a !important;
+}
+
+.enterprise-workspace .text-muted-foreground,
+.enterprise-workspace .text-slate-600,
+.enterprise-workspace .text-slate-700 {
+  color: #475569 !important;
+}
+
+.enterprise-workspace .bg-primary {
+  background: var(--yard-brand) !important;
+}
+
+.enterprise-workspace button.bg-primary,
+.enterprise-workspace .text-primary-foreground {
+  color: #ffffff !important;
+}
+
+.enterprise-workspace .text-primary {
+  color: var(--yard-brand) !important;
+}
+
+.enterprise-workspace .border-primary {
+  border-color: var(--yard-brand) !important;
+}
+
 .vroom-btn-primary,
 button.bg-primary {
   background: linear-gradient(

@@ -66,6 +66,8 @@ export function BillingPlans({
                 ? `Active until ${activeUntil} — Renewal opens when your current period ends`
                 : currentTier === plan.tier
                   ? "Renew this plan"
+                  : plan.tier === "enterprise"
+                    ? "Request Enterprise Activation"
                   : "Choose plan"}
             </button>
           )}

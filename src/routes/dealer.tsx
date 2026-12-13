@@ -33,6 +33,7 @@ import { BillingPanel } from "@/components/BillingPanel";
 import { SubscriptionExpiredScreen } from "@/components/SubscriptionExpiredScreen";
 import { YardMaintenanceScreen } from "@/components/MaintenanceScreen";
 import { YardSettings } from "@/components/YardSettings";
+import { EnterpriseSetupWizard } from "@/components/EnterpriseSetupWizard";
 import { PLAN_LIMITS } from "@/lib/billing-plans";
 import { CustomerDepositQueue } from "@/components/CustomerDepositQueue";
 import { BuyerRegistry } from "@/components/BuyerRegistry";
@@ -144,6 +145,7 @@ export function DealerWorkspace({
     ReturnType<typeof getDealerDashboard>
   > | null>(null);
   const [loadingDashboard, setLoadingDashboard] = useState(false);
+  const [setupSuccessOpen, setSetupSuccessOpen] = useState(false);
   const [lockedYardName, setLockedYardName] = useState<string | null>(null);
   const [lockedYardSlug, setLockedYardSlug] = useState<string | null>(null);
   const [lockedIsShutDown, setLockedIsShutDown] = useState(false);
@@ -588,6 +590,10 @@ export function DealerWorkspace({
     <PortalShell
       yardSlug={liveDashboard?.yardSlug}
       yardId={liveDashboard?.dealerId}
+      enterprise={liveDashboard?.planTier === "enterprise"}
+      yardName={liveDashboard?.yardName}
+      logoUrl={liveDashboard?.logoUrl}
+      brandColor={liveDashboard?.brandColor}
       title={
         expectedRole === "OWNER" ? "Owner Workspace" : "Yard Manager Workspace"
       }
@@ -632,6 +638,25 @@ export function DealerWorkspace({
 
       {currentRole === expectedRole && liveDashboard ? (
         <section>
+          {liveDashboard.planTier === "enterprise" &&
+            !liveDashboard.enterpriseSetupCompleted && (
+              <EnterpriseSetupWizard
+                yardName={liveDashboard.yardName}
+                logoUrl={liveDashboard.logoUrl}
+                brandColor={liveDashboard.brandColor}
+                heroTagline={liveDashboard.heroTagline}
+                aboutStory={liveDashboard.aboutStory}
+                physicalAddress={liveDashboard.physicalAddress}
+                dealershipTerms={liveDashboard.dealershipTerms}
+                whatsappPhone={liveDashboard.depositSettings.whatsapp_phone}
+                instagramUrl={liveDashboard.instagramUrl}
+                tiktokUrl={liveDashboard.tiktokUrl}
+                onCompleted={() => {
+                  setSetupSuccessOpen(true);
+                  void loadOwnerDashboard(false);
+                }}
+              />
+            )}
           <div className="mb-5 flex gap-2 overflow-x-auto border-b pt-2">
             {expectedRole === "OWNER" && (
               <>
@@ -758,6 +783,8 @@ export function DealerWorkspace({
               brandColor={liveDashboard.brandColor}
               heroTagline={liveDashboard.heroTagline}
               aboutStory={liveDashboard.aboutStory}
+              physicalAddress={liveDashboard.physicalAddress}
+              dealershipTerms={liveDashboard.dealershipTerms}
               instagramUrl={liveDashboard.instagramUrl}
               tiktokUrl={liveDashboard.tiktokUrl}
               testimonialsJson={liveDashboard.testimonialsJson}
@@ -823,6 +850,24 @@ export function DealerWorkspace({
           </p>
         </section>
       )}
+      <Dialog open={setupSuccessOpen} onOpenChange={setSetupSuccessOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>You're all set!</DialogTitle>
+            <DialogDescription>
+              Your custom dealership website is now live. You can update these
+              settings anytime under Yard Settings.
+            </DialogDescription>
+          </DialogHeader>
+          <button
+            type="button"
+            onClick={() => setSetupSuccessOpen(false)}
+            className="h-10 rounded-lg bg-slate-900 px-4 text-sm font-semibold text-white"
+          >
+            Continue
+          </button>
+        </DialogContent>
+      </Dialog>
     </PortalShell>
   );
 }

@@ -291,6 +291,8 @@ export function YardSettings({
   brandColor,
   heroTagline,
   aboutStory,
+  physicalAddress,
+  dealershipTerms,
   instagramUrl,
   tiktokUrl,
   testimonialsJson,
@@ -306,6 +308,8 @@ export function YardSettings({
   brandColor: string;
   heroTagline: string | null;
   aboutStory: string | null;
+  physicalAddress: string | null;
+  dealershipTerms: string | null;
   instagramUrl: string | null;
   tiktokUrl: string | null;
   testimonialsJson: CustomerRecommendation[];
@@ -349,6 +353,8 @@ export function YardSettings({
   const [color, setColor] = useState(brandColor);
   const [hero, setHero] = useState(heroTagline ?? "");
   const [about, setAbout] = useState(aboutStory ?? "");
+  const [address, setAddress] = useState(physicalAddress ?? "");
+  const [terms, setTerms] = useState(dealershipTerms ?? "");
   const [instagram, setInstagram] = useState(instagramUrl ?? "");
   const [tiktok, setTiktok] = useState(tiktokUrl ?? "");
   const [testimonials, setTestimonials] = useState(
@@ -385,6 +391,8 @@ export function YardSettings({
     setColor(brandColor);
     setHero(heroTagline ?? "");
     setAbout(aboutStory ?? "");
+    setAddress(physicalAddress ?? "");
+    setTerms(dealershipTerms ?? "");
     setInstagram(instagramUrl ?? "");
     setTiktok(tiktokUrl ?? "");
     setTestimonials(JSON.stringify(testimonialsJson, null, 2));
@@ -394,6 +402,8 @@ export function YardSettings({
     brandColor,
     heroTagline,
     aboutStory,
+    physicalAddress,
+    dealershipTerms,
     instagramUrl,
     tiktokUrl,
     testimonialsJson,
@@ -532,6 +542,9 @@ export function YardSettings({
               brandColor: color,
               heroTagline: hero.trim() || null,
               aboutStory: about.trim() || null,
+              physicalAddress: address.trim() || null,
+              dealershipTerms: terms.trim() || null,
+              whatsappPhone,
               instagramUrl: instagram.trim() || null,
               tiktokUrl: tiktok.trim() || null,
               testimonialsJson: testimonialsJsonValue,
@@ -649,6 +662,28 @@ export function YardSettings({
             maxLength={3000}
             rows={5}
             placeholder="Tell buyers about your yard, service, and expertise."
+            className={`${inputClass} h-auto py-2`}
+          />
+        </label>
+        <label className="block space-y-1.5 text-sm font-medium">
+          Physical Location / Directions
+          <textarea
+            value={address}
+            onChange={(event) => setAddress(event.target.value)}
+            disabled={!customDomainAllowed}
+            maxLength={1000}
+            rows={3}
+            className={`${inputClass} h-auto py-2`}
+          />
+        </label>
+        <label className="block space-y-1.5 text-sm font-medium">
+          Dealership Terms of Use
+          <textarea
+            value={terms}
+            onChange={(event) => setTerms(event.target.value)}
+            disabled={!customDomainAllowed}
+            maxLength={5000}
+            rows={5}
             className={`${inputClass} h-auto py-2`}
           />
         </label>

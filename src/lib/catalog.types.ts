@@ -18,6 +18,8 @@ export type PublicYard = {
   contact_email?: string | null;
   hero_tagline?: string | null;
   about_story?: string | null;
+  physical_address?: string | null;
+  dealership_terms?: string | null;
   instagram_url?: string | null;
   tiktok_url?: string | null;
   testimonials_json?: CustomerRecommendation[];

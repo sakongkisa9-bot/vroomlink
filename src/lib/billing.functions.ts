@@ -16,6 +16,20 @@ const checkoutSchema = z.object({
   provider: z.enum(["mpesa", "paystack"]),
   phone: z.string().trim().min(7).max(24).optional(),
   billingEmail: z.string().trim().optional(),
+  customDomain: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .max(253)
+    .regex(
+      /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/,
+      "Enter a valid domain name.",
+    )
+    .optional()
+    .transform((value) => value?.replace(/^www\./, "")),
+});
+const enterpriseRequestSchema = z.object({
+  customDomain: checkoutSchema.shape.customDomain.unwrap(),
 });
 const scheduleSchema = z.object({ planTier });
 
@@ -35,6 +49,8 @@ async function getOwner(transaction: TransactionSql, userId: string) {
       dealer_id: string;
       showroom_name: string;
       slug: string;
+      location: string;
+      whatsapp_phone: string;
       email: string;
       plan_tier: PlanTier;
       scheduled_plan_tier: PlanTier | null;
@@ -46,7 +62,8 @@ async function getOwner(transaction: TransactionSql, userId: string) {
       billing_provider: "mpesa" | "paystack" | null;
     }[]
   >`
-    select d.id as dealer_id, d.showroom_name, d.slug, w.email, d.plan_tier,
+    select d.id as dealer_id, d.showroom_name, d.slug, d.location,
+      d.whatsapp_phone, w.email, d.plan_tier,
       d.scheduled_plan_tier, d.subscription_status, d.current_period_end::text,
       d.plan_locked_until::text, d.setup_fee_paid, d.setup_deposit_paid_kes,
       d.billing_provider
@@ -116,6 +133,43 @@ export const getBillingDashboard = createServerFn({ method: "GET" })
         order by created_at desc limit 100
       `;
       return { ...owner, counts: counts!, invoices };
+    });
+
+export const submitEnterpriseActivationRequest = createServerFn({
+    method: "POST",
+})
+    .middleware([requireRailwayAuth])
+    .inputValidator((input: z.input<typeof enterpriseRequestSchema>) =>
+      enterpriseRequestSchema.parse(input),
+    )
+    .handler(async ({ data, context }) => {
+      const user = actor(context);
+      return withRailwayTransaction(user, async (transaction) => {
+        const owner = await getOwner(transaction, user.userId);
+        const [request] = await transaction<{ id: string }[]>`
+          insert into partnership_requests (
+            request_type, full_name, contact_name, email, phone, yard_name,
+            location, selected_plan_tier, dealer_id, custom_domain, notes, status
+          ) values (
+            'enterprise_upgrade', ${owner.showroom_name}, ${owner.showroom_name},
+            ${owner.email}, ${owner.whatsapp_phone}, ${owner.showroom_name},
+            ${owner.location}, 'enterprise', ${owner.dealer_id},
+            ${data.customDomain}, 'Owner requested Enterprise activation.',
+            'pending'
+          )
+          on conflict (dealer_id, request_type)
+            where status = 'pending' and request_type = 'enterprise_upgrade'
+          do update set
+            custom_domain = excluded.custom_domain,
+            notes = excluded.notes,
+            selected_plan_tier = excluded.selected_plan_tier,
+            location = excluded.location,
+            phone = excluded.phone
+          returning id
+        `;
+        if (!request) throw new Error("Could not submit the Enterprise request.");
+        return { requestId: request.id, customDomain: data.customDomain };
+      });
     });
   });
 
@@ -215,6 +269,7 @@ export const startBillingCheckout = createServerFn({ method: "POST" })
         provider: data.provider,
         ...(data.phone ? { phone: data.phone } : {}),
         ...(data.billingEmail ? { billingEmail: data.billingEmail } : {}),
+        ...(data.customDomain ? { customDomain: data.customDomain } : {}),
       },
       actor(context),
     );

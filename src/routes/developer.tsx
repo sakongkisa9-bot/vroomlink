@@ -19,6 +19,7 @@ import {
   setDealerAvailability,
   setDealerSubscriptionActive,
   setRailwaySystemActive,
+  activateEnterpriseRequest,
   updatePartnershipRequestStatus,
   updateDealerAccount,
 } from "@/lib/railway-admin.functions";
@@ -97,6 +98,7 @@ function DeveloperAdmin() {
   const updateDealerAvailability = useServerFn(setDealerAvailability);
   const updateDealerSubscription = useServerFn(setDealerSubscriptionActive);
   const updateApplication = useServerFn(updatePartnershipRequestStatus);
+  const activateEnterprise = useServerFn(activateEnterpriseRequest);
   const [active, setActive] = useState(initialActive);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -136,6 +138,14 @@ function DeveloperAdmin() {
   const [applicationReplies, setApplicationReplies] = useState<
     Record<string, string>
   >({});
+  const [enterpriseActivationRequest, setEnterpriseActivationRequest] =
+    useState<{
+      id: string;
+      yardName: string | null;
+      customDomain: string | null;
+    } | null>(null);
+  const [enterpriseDomain, setEnterpriseDomain] = useState("");
+  const [activatingEnterprise, setActivatingEnterprise] = useState(false);
 
   const refreshDashboard = useCallback(
     async (quiet = false) => {
@@ -384,6 +394,31 @@ function DeveloperAdmin() {
     }
   }
 
+  async function activateEnterpriseFromRequest() {
+    if (!enterpriseActivationRequest) return;
+    setActivatingEnterprise(true);
+    try {
+      await activateEnterprise({
+        data: {
+          requestId: enterpriseActivationRequest.id,
+          customDomain: enterpriseDomain,
+        },
+      });
+      toast.success("Enterprise activated for the requested yard.");
+      setEnterpriseActivationRequest(null);
+      setEnterpriseDomain("");
+      await refreshDashboard(true);
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Could not activate Enterprise.",
+      );
+    } finally {
+      setActivatingEnterprise(false);
+    }
+  }
+
   const monthlyCashflow =
     dashboard?.payments.reduce(
       (sum, payment) => sum + Number(payment.amount_ksh),
@@ -404,6 +439,12 @@ function DeveloperAdmin() {
       (!dealer.subscription_expires_at ||
         new Date(dealer.subscription_expires_at).getTime() > Date.now()),
   )?.slug;
+  const pendingEnterpriseRequests =
+    dashboard?.partnershipRequests.filter(
+      (request) =>
+        request.request_type === "enterprise_upgrade" &&
+        request.status === "pending",
+    ) ?? [];
 
   return (
     <PortalShell
@@ -777,6 +818,58 @@ function DeveloperAdmin() {
           </section>
 
           {dashboard && (
+            <section className="mt-8 rounded-2xl border border-teal-300 bg-teal-50 p-5 shadow-sm">
+              <h2 className="text-xl font-semibold text-teal-950">
+                Pending Enterprise Activation Requests
+              </h2>
+              <p className="mt-1 text-sm text-teal-900">
+                Review the requested domain, then activate the yard with one
+                click.
+              </p>
+              <div className="mt-5 divide-y divide-teal-200">
+                {pendingEnterpriseRequests.map((request) => (
+                  <article
+                    key={request.id}
+                    className="flex flex-col gap-4 py-4 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div>
+                      <h3 className="font-semibold text-teal-950">
+                        {request.yard_name ?? request.contact_name}
+                      </h3>
+                      <p className="mt-1 text-sm text-teal-900">
+                        {request.email} · {request.phone}
+                      </p>
+                      <p className="mt-1 text-sm text-teal-900">
+                        Desired domain:{" "}
+                        <strong>{request.custom_domain ?? "Not provided"}</strong>
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEnterpriseActivationRequest({
+                          id: request.id,
+                          yardName: request.yard_name,
+                          customDomain: request.custom_domain,
+                        });
+                        setEnterpriseDomain(request.custom_domain ?? "");
+                      }}
+                      className="h-10 rounded-lg bg-teal-800 px-4 text-sm font-semibold text-white"
+                    >
+                      Activate Enterprise
+                    </button>
+                  </article>
+                ))}
+                {pendingEnterpriseRequests.length === 0 && (
+                  <p className="py-5 text-sm text-teal-900">
+                    No pending Enterprise activation requests.
+                  </p>
+                )}
+              </div>
+            </section>
+          )}
+
+          {dashboard && (
             <section className="mt-8 rounded-2xl border bg-card p-5 shadow-sm">
               <h2 className="text-xl font-semibold">
                 Yard & partner applications
@@ -786,7 +879,11 @@ function DeveloperAdmin() {
                 approval decision.
               </p>
               <div className="mt-5 divide-y">
-                {dashboard.partnershipRequests.map((request) => (
+                {dashboard.partnershipRequests
+                  .filter(
+                    (request) => request.request_type !== "enterprise_upgrade",
+                  )
+                  .map((request) => (
                   <article
                     key={request.id}
                     className="flex flex-col gap-4 py-4 sm:flex-row sm:items-start sm:justify-between"
@@ -948,8 +1045,10 @@ function DeveloperAdmin() {
                       )}
                     </div>
                   </article>
-                ))}
-                {dashboard.partnershipRequests.length === 0 && (
+                  ))}
+                {dashboard.partnershipRequests.filter(
+                  (request) => request.request_type !== "enterprise_upgrade",
+                ).length === 0 && (
                   <p className="py-5 text-sm text-muted-foreground">
                     No partnership applications have been submitted.
                   </p>
@@ -1317,6 +1416,60 @@ function DeveloperAdmin() {
                     : yardAction?.active
                       ? "Restore yards"
                       : "Confirm shutdown"}
+                </button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+          <Dialog
+            open={enterpriseActivationRequest !== null}
+            onOpenChange={(open) => {
+              if (!open && !activatingEnterprise) {
+                setEnterpriseActivationRequest(null);
+                setEnterpriseDomain("");
+              }
+            }}
+          >
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>Activate Enterprise</DialogTitle>
+                <DialogDescription>
+                  Set the custom domain and activate Enterprise for{" "}
+                  {enterpriseActivationRequest?.yardName ?? "this yard"}.
+                </DialogDescription>
+              </DialogHeader>
+              <label className="block space-y-1.5 text-sm font-medium">
+                Custom domain
+                <input
+                  value={enterpriseDomain}
+                  onChange={(event) =>
+                    setEnterpriseDomain(event.target.value)
+                  }
+                  maxLength={253}
+                  placeholder="www.youryard.co.ke"
+                  className="h-10 w-full rounded-lg border bg-background px-3 font-normal"
+                />
+              </label>
+              <DialogFooter>
+                <button
+                  type="button"
+                  disabled={activatingEnterprise}
+                  onClick={() => {
+                    setEnterpriseActivationRequest(null);
+                    setEnterpriseDomain("");
+                  }}
+                  className="h-10 rounded-lg border px-4 text-sm font-semibold disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={activatingEnterprise || !enterpriseDomain.trim()}
+                  onClick={() => void activateEnterpriseFromRequest()}
+                  className="h-10 rounded-lg bg-teal-800 px-4 text-sm font-semibold text-white disabled:opacity-50"
+                >
+                  {activatingEnterprise
+                    ? "Activating…"
+                    : "Activate Enterprise"}
                 </button>
               </DialogFooter>
             </DialogContent>

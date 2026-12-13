@@ -11,6 +11,7 @@ import {
   cancelScheduledBillingDowngrade,
   getBillingDashboard,
   startBillingCheckout,
+  submitEnterpriseActivationRequest,
 } from "@/lib/billing.functions";
 import { BillingPlans } from "./BillingPlans";
 import {
@@ -53,6 +54,9 @@ export function BillingPanel({
 }) {
   const loadBilling = useServerFn(getBillingDashboard);
   const beginCheckout = useServerFn(startBillingCheckout);
+  const requestEnterpriseActivation = useServerFn(
+    submitEnterpriseActivationRequest,
+  );
   const cancelDowngrade = useServerFn(cancelScheduledBillingDowngrade);
   const [dashboard, setDashboard] = useState<BillingDashboard | null>(null);
   const [loading, setLoading] = useState(true);
@@ -64,6 +68,8 @@ export function BillingPanel({
     amountKsh: number;
   } | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [submittingRequest, setSubmittingRequest] = useState(false);
+  const [customDomain, setCustomDomain] = useState("");
   const [simulating, setSimulating] = useState(false);
 
   async function refresh() {
@@ -158,10 +164,40 @@ export function BillingPanel({
     setSelectedTier(tier);
   }
 
+  async function submitEnterpriseRequest() {
+    if (!customDomain.trim()) {
+      toast.error("Enter the custom domain for your Enterprise activation.");
+      return;
+    }
+    setSubmittingRequest(true);
+    try {
+      await requestEnterpriseActivation({
+        data: { customDomain: customDomain.trim() },
+      });
+      toast.success(
+        "Enterprise activation request submitted. A developer will review it.",
+      );
+      setCustomDomain("");
+      setSelectedTier(null);
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Could not submit the Enterprise activation request.",
+      );
+    } finally {
+      setSubmittingRequest(false);
+    }
+  }
+
   async function submitCheckout() {
     if (!selectedTier) return;
     if (method === "mpesa" && !phone) {
       toast.error("Enter the M-Pesa phone number for the STK prompt.");
+      return;
+    }
+    if (selectedTier === "enterprise" && !customDomain.trim()) {
+      toast.error("Enter the custom domain for your Enterprise activation.");
       return;
     }
     setSubmitting(true);
@@ -171,6 +207,9 @@ export function BillingPanel({
         data: {
           planTier: selectedTier,
           provider: method,
+          ...(selectedTier === "enterprise"
+            ? { customDomain: customDomain.trim() }
+            : {}),
           ...(method === "mpesa" ? { phone } : {}),
         },
       });
@@ -233,7 +272,11 @@ export function BillingPanel({
         throw new Error(
           "The sandbox payment simulation could not be processed.",
         );
-      toast.success("Sandbox payment confirmed. Your yard is being unlocked.");
+      toast.success(
+        selectedTier === "enterprise"
+          ? "Sandbox payment confirmed. Your Enterprise activation request is pending developer approval."
+          : "Sandbox payment confirmed. Your yard is being unlocked.",
+      );
       window.location.assign("/dealer");
     } catch (error) {
       toast.error(
@@ -540,6 +583,7 @@ export function BillingPanel({
           if (!open) {
             setSelectedTier(null);
             setSandboxPayment(null);
+            setCustomDomain("");
           }
         }}
       >
@@ -556,6 +600,23 @@ export function BillingPanel({
           </DialogHeader>
           {selectedTier && selectedPlan && (
             <div className="space-y-4">
+              {selectedTier === "enterprise" && (
+                <label className="block space-y-1 text-sm font-semibold">
+                  Desired custom domain
+                  <input
+                    value={customDomain}
+                    onChange={(event) =>
+                      setCustomDomain(event.target.value)
+                    }
+                    maxLength={253}
+                    placeholder="www.youryard.co.ke"
+                    className="h-10 w-full border border-slate-300 px-3 font-normal"
+                  />
+                  <span className="block text-xs font-normal text-slate-500">
+                    A developer will verify the domain and activate Enterprise.
+                  </span>
+                </label>
+              )}
               {selectedPlan && (
                 <div className="rounded-lg border bg-muted/40 p-3 text-sm">
                   <p>
@@ -630,6 +691,18 @@ export function BillingPanel({
                 </div>
               )}
               <div className="border-t border-slate-200 pt-4">
+                {selectedTier === "enterprise" && (
+                  <button
+                    type="button"
+                    disabled={submittingRequest}
+                    onClick={() => void submitEnterpriseRequest()}
+                    className="mb-3 h-11 w-full border border-slate-300 px-4 font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    {submittingRequest
+                      ? "Submitting request…"
+                      : "Submit activation request"}
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={submitting}

@@ -206,7 +206,7 @@ export function EnterpriseStorefront({
             </h1>
             <p className="mt-6 flex items-center gap-2 text-lg text-slate-300">
               <MapPin className="h-5 w-5 text-[var(--brand-primary)]" />
-              {yard.location}
+              {yard.physical_address ?? yard.location}
             </p>
             <div className="mt-8 flex flex-wrap gap-3">
               <a
@@ -475,9 +475,8 @@ export function EnterpriseStorefront({
               Dealership terms & privacy
             </h3>
             <p className="mt-4 leading-7">
-              Vehicle availability, pricing, and finance terms are confirmed
-              before purchase. Personal details are used only to respond to your
-              enquiry and arrange your vehicle.
+              {yard.dealership_terms ??
+                "Vehicle availability, pricing, and finance terms are confirmed before purchase. Personal details are used only to respond to your enquiry and arrange your vehicle."}
             </p>
           </div>
         </div>

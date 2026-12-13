@@ -384,6 +384,10 @@ export function BrokerDashboard({ initialYardId }: { initialYardId?: string }) {
     <PortalShell
       yardSlug={dashboard?.yardSlug}
       yardId={dashboard?.dealerId}
+      enterprise={dashboard?.planTier === "enterprise"}
+      yardName={dashboard?.yardName}
+      logoUrl={dashboard?.logoUrl}
+      brandColor={dashboard?.brandColor}
       title="Broker Workspace"
       description="Your private yard inventory, customer leads, and completed-sale commissions."
     >
