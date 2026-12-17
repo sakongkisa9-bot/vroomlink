@@ -4,7 +4,6 @@ import {
   useState,
   type CSSProperties,
 } from "react";
-import { useRouteContext } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import {
   ChevronDown,
@@ -14,7 +13,6 @@ import {
   Search,
   SlidersHorizontal,
   Sparkles,
-  UserRound,
   X,
 } from "lucide-react";
 import { YardLogo } from "@/components/YardLogo";
@@ -85,7 +83,6 @@ export function EnterpriseStorefront({
   onGarage,
 }: EnterpriseStorefrontProps) {
   const { data: session } = authClient.useSession();
-  const { customDomainYard } = useRouteContext({ from: "__root__" });
   const resolveAccess = useServerFn(resolveAuthenticatedPortalAccess);
   const [workspaceRole, setWorkspaceRole] = useState<
     "owner" | "manager" | "sales" | "broker" | null
@@ -326,24 +323,22 @@ export function EnterpriseStorefront({
             >
               Register as a Buyer
             </button>
-            {workspaceRole ? (
+            <PortalAuthControl
+              whiteLabel
+              signedOutLabel="Sign In"
+              buttonClassName="shrink-0 whitespace-nowrap min-w-fit w-auto bg-slate-950 text-white border-slate-950 hover:bg-slate-800 px-3 py-1.5 text-xs sm:px-3.5 sm:py-2 sm:text-sm"
+            />
+            {session?.user && (
               <a
                 href={
-                  customDomainYard?.slug === yard.slug
-                    ? `/${workspaceRole}`
-                    : `/y/${encodeURIComponent(yard.slug)}/${workspaceRole}`
+                  workspaceRole === "owner" || workspaceRole === "manager"
+                    ? `/y/${encodeURIComponent(yard.slug)}/${workspaceRole}`
+                    : "/"
                 }
-                className="shrink-0 whitespace-nowrap min-w-fit w-auto inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs text-slate-900 shadow-sm transition hover:bg-slate-200 sm:gap-2 sm:px-3.5 sm:py-2 sm:text-sm font-semibold"
+                className="inline-flex items-center px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-900 text-white shrink-0 whitespace-nowrap"
               >
-                <UserRound className="h-4 w-4" />
                 My Workspace
               </a>
-            ) : (
-              <PortalAuthControl
-                whiteLabel
-                signedOutLabel="Sign In"
-                buttonClassName="shrink-0 whitespace-nowrap min-w-fit w-auto bg-slate-950 text-white border-slate-950 hover:bg-slate-800 px-3 py-1.5 text-xs sm:px-3.5 sm:py-2 sm:text-sm"
-              />
             )}
           </div>
         </div>
