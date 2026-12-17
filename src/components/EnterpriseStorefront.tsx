@@ -315,23 +315,17 @@ export function EnterpriseStorefront({
             <button
               type="button"
               onClick={onGarage}
-              className="rounded-full border border-slate-300 px-2.5 py-1.5 text-xs sm:px-3.5 sm:py-2 sm:text-sm whitespace-nowrap font-semibold transition hover:border-[var(--brand-primary)] hover:text-[var(--brand-primary)]"
+              className="shrink-0 whitespace-nowrap min-w-fit w-auto rounded-full border border-slate-300 px-2 py-1.5 text-xs sm:px-3.5 sm:py-2 sm:text-sm font-semibold transition hover:border-[var(--brand-primary)] hover:text-[var(--brand-primary)]"
             >
               My Garage
             </button>
             <button
               type="button"
               onClick={onRegister}
-              className="rounded-full bg-[var(--brand-primary)] px-2.5 py-1.5 text-xs sm:px-3.5 sm:py-2 sm:text-sm whitespace-nowrap font-bold text-slate-950"
+              className="shrink-0 whitespace-nowrap min-w-fit w-auto rounded-full bg-[var(--brand-primary)] px-2 py-1.5 text-xs sm:px-3.5 sm:py-2 sm:text-sm font-bold text-slate-950"
             >
               Register as a Buyer
             </button>
-            <a
-              href="#inventory"
-              className="rounded-full border border-slate-300 px-2.5 py-1.5 text-xs sm:px-3.5 sm:py-2 sm:text-sm whitespace-nowrap font-semibold transition hover:border-[var(--brand-primary)] hover:text-[var(--brand-primary)]"
-            >
-              Browse cars
-            </a>
             {workspaceRole ? (
               <a
                 href={
@@ -339,7 +333,7 @@ export function EnterpriseStorefront({
                     ? `/${workspaceRole}`
                     : `/y/${encodeURIComponent(yard.slug)}/${workspaceRole}`
                 }
-                className="inline-flex items-center gap-2 rounded-full bg-slate-950 px-2.5 py-1.5 text-xs sm:px-3.5 sm:py-2 sm:text-sm whitespace-nowrap font-semibold text-white shadow-sm"
+                className="shrink-0 whitespace-nowrap min-w-fit w-auto inline-flex items-center gap-1.5 rounded-full bg-slate-950 px-3 py-1.5 text-xs sm:gap-2 sm:px-3.5 sm:py-2 sm:text-sm font-semibold text-white shadow-sm"
               >
                 <UserRound className="h-4 w-4" />
                 My Workspace
@@ -347,8 +341,8 @@ export function EnterpriseStorefront({
             ) : (
               <PortalAuthControl
                 whiteLabel
-                signedOutLabel="Sign In / Sign Up"
-                buttonClassName="bg-slate-950 text-white border-slate-950 hover:bg-slate-800 px-2.5 py-1.5 text-xs sm:px-3.5 sm:py-2 sm:text-sm whitespace-nowrap"
+                signedOutLabel="Sign In"
+                buttonClassName="shrink-0 whitespace-nowrap min-w-fit w-auto bg-slate-950 text-white border-slate-950 hover:bg-slate-800 px-3 py-1.5 text-xs sm:px-3.5 sm:py-2 sm:text-sm"
               />
             )}
           </div>
