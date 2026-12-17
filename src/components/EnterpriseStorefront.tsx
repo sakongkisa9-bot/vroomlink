@@ -333,7 +333,7 @@ export function EnterpriseStorefront({
                     ? `/${workspaceRole}`
                     : `/y/${encodeURIComponent(yard.slug)}/${workspaceRole}`
                 }
-                className="shrink-0 whitespace-nowrap min-w-fit w-auto inline-flex items-center gap-1.5 rounded-full bg-slate-950 px-3 py-1.5 text-xs sm:gap-2 sm:px-3.5 sm:py-2 sm:text-sm font-semibold text-white shadow-sm"
+                className="shrink-0 whitespace-nowrap min-w-fit w-auto inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs text-slate-900 shadow-sm transition hover:bg-slate-200 sm:gap-2 sm:px-3.5 sm:py-2 sm:text-sm font-semibold"
               >
                 <UserRound className="h-4 w-4" />
                 My Workspace
