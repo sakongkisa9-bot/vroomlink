@@ -12,6 +12,7 @@ import type { getDealerDashboard } from "@/lib/railway-admin.functions";
 import {
   reviewVehicleDeal,
   reviewViewingRequest,
+  updateViewingTestDrive,
 } from "@/lib/railway-admin.functions";
 import {
   DEAL_STATUS_LABEL,
@@ -48,6 +49,7 @@ export function DealsQueue({
 }) {
   const review = useServerFn(reviewVehicleDeal);
   const reviewViewing = useServerFn(reviewViewingRequest);
+  const updateTestDrive = useServerFn(updateViewingTestDrive);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [rejecting, setRejecting] = useState<Deal | null>(null);
   const [reason, setReason] = useState("");
@@ -133,6 +135,38 @@ export function DealsQueue({
     }
   }
 
+  async function actTestDrive(
+    request: ViewingRequest,
+    action: "schedule" | "complete",
+  ) {
+    setBusyViewingId(request.id);
+    try {
+      await updateTestDrive({
+        data: {
+          requestId: request.id,
+          action,
+          note: viewingNote.trim() || undefined,
+        },
+      });
+      toast.success(
+        action === "schedule"
+          ? "Test drive scheduled."
+          : "Test drive completed.",
+      );
+      setViewingNote("");
+      onChanged();
+    } catch (error) {
+      console.error("Could not update test drive", error);
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Could not update the test drive.",
+      );
+    } finally {
+      setBusyViewingId(null);
+    }
+  }
+
   return (
     <div className="space-y-6">
       <section>
@@ -158,18 +192,31 @@ export function DealsQueue({
                 </div>
                 <span
                   className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
-                    request.status === "accepted"
+                    request.test_drive_status === "test_drive_completed" ||
+                    request.test_drive_status === "closed_sold"
                       ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
-                      : request.status === "rejected"
-                        ? "bg-destructive/15 text-destructive"
-                        : "bg-amber-500/15 text-amber-700 dark:text-amber-400"
+                      : request.test_drive_status === "test_drive_scheduled"
+                        ? "bg-violet-500/15 text-violet-700 dark:text-violet-400"
+                        : request.status === "accepted"
+                          ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+                          : request.status === "rejected"
+                            ? "bg-destructive/15 text-destructive"
+                            : "bg-amber-500/15 text-amber-700 dark:text-amber-400"
                   }`}
                 >
-                  {request.status === "accepted"
-                    ? "Viewing Accepted"
-                    : request.status === "rejected"
-                      ? "Declined"
-                      : "Pending"}
+                  {request.test_drive_status === "test_drive_scheduled"
+                    ? "Test Drive Scheduled"
+                    : request.test_drive_status === "test_drive_completed"
+                      ? "Test Drive Completed"
+                      : request.test_drive_status === "negotiating"
+                        ? "Negotiating"
+                        : request.test_drive_status === "closed_sold"
+                          ? "Closed / Sold"
+                          : request.status === "accepted"
+                            ? "Viewing Accepted"
+                            : request.status === "rejected"
+                              ? "Declined"
+                              : "Pending"}
                 </span>
               </div>
               {request.preferred_date && (
@@ -185,6 +232,21 @@ export function DealsQueue({
               {request.confirmed_note && (
                 <p className="rounded-lg bg-emerald-500/10 p-2 text-sm">
                   Confirmed: {request.confirmed_note}
+                </p>
+              )}
+              {request.salesperson_name && (
+                <p className="text-xs text-muted-foreground">
+                  Salesperson: {request.salesperson_name}
+                </p>
+              )}
+              {request.test_drive_note && (
+                <p className="rounded-lg bg-violet-500/10 p-2 text-sm">
+                  Test drive: {request.test_drive_note}
+                </p>
+              )}
+              {request.test_drive_scheduled_at && (
+                <p className="text-xs text-muted-foreground">
+                  Scheduled: {new Date(request.test_drive_scheduled_at).toLocaleString("en-KE")}
                 </p>
               )}
               <div className="flex flex-wrap gap-2">
@@ -208,6 +270,26 @@ export function DealsQueue({
                 >
                   Reject / Reschedule
                 </button>
+                {request.status === "accepted" && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={busyViewingId === request.id}
+                      onClick={() => void actTestDrive(request, "schedule")}
+                      className="h-9 rounded-lg border px-3 text-sm font-semibold hover:bg-muted disabled:opacity-50"
+                    >
+                      Start / Schedule Test Drive
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyViewingId === request.id}
+                      onClick={() => void actTestDrive(request, "complete")}
+                      className="h-9 rounded-lg bg-primary px-3 text-sm font-semibold text-primary-foreground disabled:opacity-50"
+                    >
+                      Complete Test Drive
+                    </button>
+                  </>
+                )}
               </div>
             </article>
           ))}

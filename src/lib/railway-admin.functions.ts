@@ -320,6 +320,16 @@ const reviewViewingRequestSchema = z.object({
   action: z.enum(["accept", "reject"]),
   confirmedNote: z.string().trim().max(500).optional(),
 });
+const updateTestDriveSchema = z.object({
+  requestId: uuid,
+  action: z.enum([
+    "schedule",
+    "complete",
+    "negotiating",
+    "closed",
+  ]),
+  note: z.string().trim().max(500).optional(),
+});
 const moveYardStageSchema = z.object({
   stageId: uuid,
   direction: z.enum(["up", "down"]),
@@ -1666,12 +1676,20 @@ export const getBrokerDashboard = createServerFn({ method: "GET" })
           brand: string;
           model: string;
           year: number;
+          test_drive_status: string | null;
+          test_drive_note: string | null;
+          test_drive_scheduled_at: string | null;
+          test_drive_completed_at: string | null;
         }[]
       >`
           select l.id, l.car_id, l.customer_name, l.customer_phone, l.status,
-            l.created_at::text, c.brand, c.model, c.year
+            l.created_at::text, c.brand, c.model, c.year,
+            l.test_drive_status, l.test_drive_note,
+            l.test_drive_scheduled_at::text, l.test_drive_completed_at::text
           from (
-            select id, car_id, customer_name, customer_phone, status, created_at
+            select id, car_id, customer_name, customer_phone, status, created_at,
+              test_drive_status, test_drive_note,
+              test_drive_scheduled_at, test_drive_completed_at
             from broker_leads
             where salesperson_worker_id = ${worker.id}
             union all
@@ -1682,7 +1700,8 @@ export const getBrokerDashboard = createServerFn({ method: "GET" })
                 when 'COMPLETED' then 'SOLD'
                 else 'LOST'
               end,
-              d.created_at
+              d.created_at,
+              null::text, null::text, null::timestamptz, null::timestamptz
             from vehicle_deals d
             where d.broker_worker_id = ${worker.id}
               and d.source = 'broker'
@@ -2285,6 +2304,40 @@ export const getSalespersonDashboard = createServerFn({ method: "GET" })
       `;
       if (!totals) throw new Error("Could not calculate your sales summary.");
 
+      const viewingRequests = await transaction<
+        {
+          id: string;
+          vehicle_id: string;
+          customer_name: string;
+          customer_phone: string;
+          status: "pending" | "accepted" | "rejected";
+          preferred_date: string | null;
+          note: string | null;
+          confirmed_note: string | null;
+          test_drive_status: string;
+          test_drive_note: string | null;
+          test_drive_scheduled_at: string | null;
+          test_drive_completed_at: string | null;
+          created_at: string;
+          brand: string;
+          model: string;
+          year: number;
+        }[]
+      >`
+        select b.id, b.vehicle_id, b.customer_name, b.customer_phone,
+          b.status, b.preferred_date::text, b.note, b.confirmed_note,
+          b.test_drive_status, b.test_drive_note,
+          b.test_drive_scheduled_at::text, b.test_drive_completed_at::text,
+          b.created_at::text, c.brand, c.model, c.year
+        from booking_deposits b
+        join cars c on c.id = b.vehicle_id and c.dealer_id = b.dealer_id
+        where b.dealer_id = ${dealerId}
+          and (b.salesperson_worker_id = ${worker.id} or b.salesperson_worker_id is null)
+          and b.status != 'rejected'
+        order by b.created_at desc
+        limit 100
+      `;
+
       const stages = await transaction<
         { id: string; name: string; is_available: boolean }[]
       >`
@@ -2309,6 +2362,7 @@ export const getSalespersonDashboard = createServerFn({ method: "GET" })
         brokers: [...brokers],
         deals: [...deals],
         leads: [...leads],
+        viewingRequests: [...viewingRequests],
         sales: [...sales],
         summary: {
           unitsSold: Number(totals.units),
@@ -2704,6 +2758,112 @@ export const reviewViewingRequest = createServerFn({ method: "POST" })
       requestId: result.request.id,
       status: result.nextStatus,
     };
+  });
+
+export const updateViewingTestDrive = createServerFn({ method: "POST" })
+  .middleware([requireRailwayAuth, requireRailwaySystemActiveMiddleware])
+  .inputValidator((input: z.input<typeof updateTestDriveSchema>) =>
+    updateTestDriveSchema.parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const actor = principal(context);
+    return withRailwayTransaction(actor, async (transaction) => {
+      const dealerId = await resolveCurrentDealerId(
+        transaction,
+        actor.userId,
+        undefined,
+        ["SALESPERSON", "YARD_MANAGER", "OWNER"],
+      );
+      const worker = await assertDealerWorker(
+        transaction,
+        dealerId,
+        actor.userId,
+        ["SALESPERSON", "YARD_MANAGER", "OWNER"],
+      );
+
+      const [request] = await transaction<
+        {
+          id: string;
+          vehicle_id: string;
+          customer_phone: string;
+        }[]
+      >`
+        select id, vehicle_id, customer_phone
+        from booking_deposits
+        where id = ${data.requestId} and dealer_id = ${dealerId}
+        limit 1
+      `;
+      if (!request) throw new Error("Viewing request not found.");
+
+      const testDriveStatus =
+        data.action === "schedule"
+          ? "test_drive_scheduled"
+          : data.action === "complete"
+            ? "test_drive_completed"
+            : data.action === "negotiating"
+              ? "negotiating"
+              : "closed_sold";
+
+      await transaction`
+        update booking_deposits
+        set test_drive_status = ${testDriveStatus},
+          test_drive_note = nullif(${data.note ?? ""}, ''),
+          test_drive_scheduled_at =
+            case
+              when ${data.action === "schedule"} then now()
+              else test_drive_scheduled_at
+            end,
+          test_drive_completed_at =
+            case
+              when ${data.action === "complete"} then now()
+              else test_drive_completed_at
+            end,
+          salesperson_worker_id = ${worker.id}::uuid,
+          reviewed_by_user_id = ${actor.userId}::uuid
+        where id = ${request.id} and dealer_id = ${dealerId}
+      `;
+
+      await transaction`
+        update broker_leads
+        set test_drive_status = ${testDriveStatus},
+          test_drive_note = nullif(${data.note ?? ""}, ''),
+          test_drive_scheduled_at =
+            case
+              when ${data.action === "schedule"} then now()
+              else test_drive_scheduled_at
+            end,
+          test_drive_completed_at =
+            case
+              when ${data.action === "complete"} then now()
+              else test_drive_completed_at
+            end,
+          status =
+            case
+              when ${data.action === "negotiating"} then 'NEGOTIATING'
+              when ${data.action === "closed"} then 'SOLD'
+              else 'VIEWING_SCHEDULED'
+            end
+        where yard_id = ${dealerId}
+          and car_id = ${request.vehicle_id}
+          and case
+            when regexp_replace(customer_phone, '[^0-9]', '', 'g') like '0%' then
+              '254' || substr(regexp_replace(customer_phone, '[^0-9]', '', 'g'), 2)
+            when regexp_replace(customer_phone, '[^0-9]', '', 'g') like '7%'
+              or regexp_replace(customer_phone, '[^0-9]', '', 'g') like '1%' then
+              '254' || regexp_replace(customer_phone, '[^0-9]', '', 'g')
+            else regexp_replace(customer_phone, '[^0-9]', '', 'g')
+          end = case
+            when regexp_replace(${request.customer_phone}, '[^0-9]', '', 'g') like '0%' then
+              '254' || substr(regexp_replace(${request.customer_phone}, '[^0-9]', '', 'g'), 2)
+            when regexp_replace(${request.customer_phone}, '[^0-9]', '', 'g') like '7%'
+              or regexp_replace(${request.customer_phone}, '[^0-9]', '', 'g') like '1%' then
+              '254' || regexp_replace(${request.customer_phone}, '[^0-9]', '', 'g')
+            else regexp_replace(${request.customer_phone}, '[^0-9]', '', 'g')
+          end
+      `;
+
+      return { requestId: request.id, testDriveStatus };
+    });
   });
 
 export const markSalespersonCommissionPaid = createServerFn({ method: "POST" })
@@ -3746,6 +3906,11 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
           note: string | null;
           confirmed_note: string | null;
           confirmed_at: string | null;
+          test_drive_status: string;
+          test_drive_note: string | null;
+          test_drive_scheduled_at: string | null;
+          test_drive_completed_at: string | null;
+          salesperson_name: string | null;
           created_at: string;
           brand: string;
           model: string;
@@ -3754,10 +3919,14 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
       >`
         select b.id, b.customer_name, b.customer_phone, b.customer_email,
           b.status, b.preferred_date::text, b.note, b.confirmed_note,
-          b.confirmed_at::text, b.created_at::text,
-          c.brand, c.model, c.year
+          b.confirmed_at::text,
+          b.test_drive_status, b.test_drive_note,
+          b.test_drive_scheduled_at::text, b.test_drive_completed_at::text,
+          sp.full_name as salesperson_name,
+          b.created_at::text, c.brand, c.model, c.year
         from booking_deposits b
         join cars c on c.id = b.vehicle_id and c.dealer_id = b.dealer_id
+        left join workers sp on sp.id = b.salesperson_worker_id
         where b.dealer_id = ${dealerId}
         order by (b.status = 'pending') desc, b.created_at desc
         limit 100
@@ -3814,11 +3983,17 @@ export const getDealerDashboard = createServerFn({ method: "GET" })
           model: string;
           year: number;
           broker_name: string;
+          test_drive_status: string | null;
+          test_drive_note: string | null;
+          test_drive_scheduled_at: string | null;
+          test_drive_completed_at: string | null;
         }[]
       >`
       select l.id, l.customer_name, l.customer_phone, l.status,
         l.created_at::text, c.brand, c.model, c.year,
-        w.full_name as broker_name
+        w.full_name as broker_name,
+        l.test_drive_status, l.test_drive_note,
+        l.test_drive_scheduled_at::text, l.test_drive_completed_at::text
       from broker_leads l
       join cars c on c.id = l.car_id
       join workers w on w.id = l.salesperson_worker_id

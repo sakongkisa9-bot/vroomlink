@@ -2078,12 +2078,28 @@ function SalesManagement({
                   <span
                     className={`rounded-full px-2.5 py-1 text-xs font-semibold ${BROKER_LEAD_STATUS_STYLE[lead.status]}`}
                   >
-                    {BROKER_LEAD_STATUS_LABEL[lead.status]}
+                    {lead.test_drive_status === "test_drive_scheduled"
+                      ? "Test Drive Scheduled"
+                      : lead.test_drive_status === "test_drive_completed"
+                        ? "Test Drive Completed"
+                        : lead.test_drive_status === "negotiating"
+                          ? "Negotiating"
+                          : lead.test_drive_status === "closed_sold"
+                            ? "Closed / Sold"
+                            : BROKER_LEAD_STATUS_LABEL[lead.status]}
                   </span>
                 </div>
                 <p className="mt-2 text-sm">
                   {lead.year} {lead.brand} {lead.model}
                 </p>
+                {lead.test_drive_scheduled_at && (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Test drive scheduled: {new Date(lead.test_drive_scheduled_at).toLocaleString("en-KE")}
+                  </p>
+                )}
+                {lead.test_drive_note && (
+                  <p className="mt-1 text-sm">Test drive: {lead.test_drive_note}</p>
+                )}
                 <label className="mt-3 block text-xs font-medium text-muted-foreground">
                   Lead progress
                   <select

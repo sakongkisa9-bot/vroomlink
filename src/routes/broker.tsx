@@ -769,12 +769,28 @@ export function BrokerDashboard({ initialYardId }: { initialYardId?: string }) {
                     </p>
                   </div>
                   <span className="rounded-full bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary">
-                    {BROKER_LEAD_STATUS_LABEL[lead.status] ?? lead.status}
+                    {lead.test_drive_status === "test_drive_scheduled"
+                      ? "Test Drive Scheduled"
+                      : lead.test_drive_status === "test_drive_completed"
+                        ? "Test Drive Completed"
+                        : lead.test_drive_status === "negotiating"
+                          ? "Negotiating"
+                          : lead.test_drive_status === "closed_sold"
+                            ? "Closed / Sold"
+                            : BROKER_LEAD_STATUS_LABEL[lead.status] ?? lead.status}
                   </span>
                 </div>
                 <p className="mt-2 text-sm">
                   {lead.year} {lead.brand} {lead.model}
                 </p>
+                {lead.test_drive_scheduled_at && (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Test drive scheduled: {new Date(lead.test_drive_scheduled_at).toLocaleString("en-KE")}
+                  </p>
+                )}
+                {lead.test_drive_note && (
+                  <p className="mt-1 text-sm">Test drive: {lead.test_drive_note}</p>
+                )}
                 <p className="mt-1 text-xs text-muted-foreground">
                   {new Date(lead.created_at).toLocaleString("en-KE")}
                 </p>

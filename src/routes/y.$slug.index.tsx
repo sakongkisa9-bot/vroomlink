@@ -7,6 +7,7 @@ import {
   useDeferredValue,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type FormEvent,
 } from "react";
@@ -459,9 +460,12 @@ function BuyerRegistrationDialog({
 }) {
   const registerBuyer = useServerFn(registerPublicYardBuyer);
   const [submitting, setSubmitting] = useState(false);
+  const submitLock = useRef(false);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (submitLock.current) return;
+    submitLock.current = true;
     const form = new FormData(event.currentTarget);
     setSubmitting(true);
     try {
@@ -499,6 +503,7 @@ function BuyerRegistrationDialog({
       );
     } finally {
       setSubmitting(false);
+      submitLock.current = false;
     }
   }
 
@@ -606,7 +611,7 @@ function BuyerRegistrationDialog({
             disabled={submitting}
             className="h-10 rounded-lg bg-teal-300 px-4 text-sm font-semibold text-[#092d32] disabled:opacity-50 sm:col-span-2"
           >
-            {submitting ? "Submitting…" : "Submit Buyer Registration"}
+            {submitting ? "Registering..." : "Submit Buyer Registration"}
           </button>
         </form>
       </DialogContent>

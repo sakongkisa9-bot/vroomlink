@@ -16,6 +16,14 @@ import {
 } from "@/lib/railway-admin.functions";
 import { isOpenDeal } from "@/lib/deals";
 import { formatKsh } from "@/lib/format";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
 
 type Dashboard = Awaited<ReturnType<typeof getSalespersonDashboard>>;
 type Car = Dashboard["cars"][number];
@@ -23,23 +31,20 @@ type Tab = "stock" | "deals" | "sales";
 
 function shareOnWhatsApp(car: Car, yardName: string, yardSlug: string) {
   const origin = window.location.origin;
-  const specs = [
-    car.mileage_km > 0 ? `${car.mileage_km.toLocaleString("en-KE")} km` : null,
-    car.transmission,
-    car.fuel,
-    car.engine_cc ? `${car.engine_cc.toLocaleString("en-KE")} cc` : null,
-    car.color,
-  ].filter(Boolean);
   const message = [
-    `${car.year} ${car.brand} ${car.model}`,
-    formatKsh(Number(car.selling_price)),
-    specs.join(" · "),
-    "",
-    `View this car: ${origin}/cars/${car.id}?yard=${encodeURIComponent(yardSlug)}`,
-    `More from ${yardName}: ${origin}/y/${encodeURIComponent(yardSlug)}`,
+    `Year: ${car.year}`,
+    `Make: ${car.brand}`,
+    `Model: ${car.model}`,
+    `Mileage: ${car.mileage_km > 0 ? `${car.mileage_km.toLocaleString("en-KE")} km` : "Not specified"}`,
+    `Engine: ${car.engine_cc ? `${car.engine_cc.toLocaleString("en-KE")} cc` : "Not specified"}`,
+    `Transmission: ${car.transmission || "Not specified"}`,
+    `Drive: ${car.drive || "Not specified"}`,
+    `Selling Price: ${formatKsh(Number(car.selling_price))}`,
+    `Yard Name: ${yardName}`,
+    `Direct vehicle link: ${origin}/cars/${car.id}?yard=${encodeURIComponent(yardSlug)}`,
   ].join("\n");
   window.open(
-    `https://api.whatsapp.com/send?text=${encodeURIComponent(message)}`,
+    `https://wa.me/?text=${encodeURIComponent(message)}`,
     "_blank",
     "noopener,noreferrer",
   );
@@ -56,6 +61,30 @@ function StockCard({
   onSubmitDeal: () => void;
   onShare: () => void;
 }) {
+  const [depositPercent, setDepositPercent] = useState(20);
+  const [repaymentMonths, setRepaymentMonths] = useState(60);
+  const [interestRate, setInterestRate] = useState(14);
+
+  const sellingPrice = Number(car.selling_price);
+  const depositAmount =
+    Number.isFinite(sellingPrice) && Number.isFinite(depositPercent)
+      ? sellingPrice * (depositPercent / 100)
+      : 0;
+  const financedAmount = Math.max(sellingPrice - depositAmount, 0);
+  const monthlyRate =
+    Number.isFinite(interestRate) && interestRate >= 0
+      ? interestRate / 100 / 12
+      : 0;
+  const monthlyInstallment =
+    financedAmount === 0 || repaymentMonths <= 0
+      ? 0
+      : monthlyRate === 0
+        ? financedAmount / repaymentMonths
+        : (financedAmount *
+            monthlyRate *
+            (1 + monthlyRate) ** repaymentMonths) /
+          ((1 + monthlyRate) ** repaymentMonths - 1);
+
   const specs = [
     car.mileage_km > 0 ? `${car.mileage_km.toLocaleString("en-KE")} km` : null,
     car.transmission,
@@ -120,12 +149,104 @@ function StockCard({
           >
             {held ? "Deal pending" : "Submit deal"}
           </button>
+          <Dialog>
+            <DialogTrigger asChild>
+              <button
+                type="button"
+                className="h-9 rounded-lg border px-3 text-sm font-semibold hover:bg-muted"
+              >
+                Finance Calculator
+              </button>
+            </DialogTrigger>
+            <DialogContent className="max-w-sm">
+              <DialogHeader>
+                <DialogTitle>Finance Calculator</DialogTitle>
+                <DialogDescription>
+                  Estimated terms for {car.year} {car.brand} {car.model}.
+                </DialogDescription>
+              </DialogHeader>
+              <div className="space-y-4">
+                <fieldset className="space-y-2">
+                  <legend className="text-sm font-semibold">Deposit %</legend>
+                  <div className="grid grid-cols-3 gap-2">
+                    {[20, 30, 50].map((percent) => (
+                      <button
+                        key={percent}
+                        type="button"
+                        aria-pressed={depositPercent === percent}
+                        onClick={() => setDepositPercent(percent)}
+                        className={`h-9 rounded-lg border text-sm font-semibold ${depositPercent === percent ? "border-primary bg-primary text-primary-foreground" : "hover:bg-muted"}`}
+                      >
+                        {percent}%
+                      </button>
+                    ))}
+                  </div>
+                </fieldset>
+                <fieldset className="space-y-2">
+                  <legend className="text-sm font-semibold">
+                    Repayment Months
+                  </legend>
+                  <div className="grid grid-cols-4 gap-2">
+                    {[24, 36, 48, 60].map((months) => (
+                      <button
+                        key={months}
+                        type="button"
+                        aria-pressed={repaymentMonths === months}
+                        onClick={() => setRepaymentMonths(months)}
+                        className={`h-9 rounded-lg border text-sm font-semibold ${repaymentMonths === months ? "border-primary bg-primary text-primary-foreground" : "hover:bg-muted"}`}
+                      >
+                        {months}
+                      </button>
+                    ))}
+                  </div>
+                </fieldset>
+                <label className="block space-y-2 text-sm font-semibold">
+                  Interest Rate (p.a.)
+                  <span className="flex items-center rounded-lg border px-3">
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.1"
+                      value={interestRate}
+                      onChange={(event) =>
+                        setInterestRate(
+                          Number.isFinite(event.currentTarget.valueAsNumber)
+                            ? event.currentTarget.valueAsNumber
+                            : 0,
+                        )
+                      }
+                      className="h-10 min-w-0 flex-1 bg-transparent text-right tabular-nums outline-none"
+                    />
+                    <span className="ml-2 text-muted-foreground">%</span>
+                  </span>
+                </label>
+                <div className="grid grid-cols-2 gap-3 rounded-xl bg-muted p-3">
+                  <div>
+                    <p className="text-xs text-muted-foreground">
+                      Deposit Amount
+                    </p>
+                    <p className="mt-1 font-bold tabular-nums text-primary">
+                      {formatKsh(depositAmount)}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-muted-foreground">
+                      Monthly Installment
+                    </p>
+                    <p className="mt-1 font-bold tabular-nums text-primary">
+                      {formatKsh(monthlyInstallment)}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </DialogContent>
+          </Dialog>
           <button
             type="button"
             onClick={onShare}
             className="h-9 rounded-lg border px-3 text-sm font-semibold hover:bg-muted"
           >
-            Share on WhatsApp
+            Share Car Quote (WhatsApp)
           </button>
         </div>
       </div>

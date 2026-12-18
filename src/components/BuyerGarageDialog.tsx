@@ -120,23 +120,54 @@ export function BuyerGarageDialog({
                       </div>
                       <span
                         className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
-                          request.status === "accepted"
+                          request.test_drive_status === "test_drive_completed" ||
+                          request.test_drive_status === "closed_sold"
                             ? "bg-emerald-500/15 text-emerald-700"
-                            : request.status === "rejected"
-                              ? "bg-destructive/15 text-destructive"
-                              : "bg-amber-500/15 text-amber-700"
+                            : request.test_drive_status === "test_drive_scheduled"
+                              ? "bg-violet-500/15 text-violet-700"
+                              : request.status === "accepted"
+                                ? "bg-emerald-500/15 text-emerald-700"
+                                : request.status === "rejected"
+                                  ? "bg-destructive/15 text-destructive"
+                                  : "bg-amber-500/15 text-amber-700"
                         }`}
                       >
-                        {request.status === "accepted"
-                          ? "Viewing Accepted ✓"
-                          : request.status === "rejected"
-                            ? "Declined"
-                            : "Pending"}
+                        {request.test_drive_status === "test_drive_scheduled"
+                          ? "Test Drive Scheduled"
+                          : request.test_drive_status === "test_drive_completed"
+                            ? "Test Drive Completed"
+                            : request.test_drive_status === "negotiating"
+                              ? "Negotiating"
+                              : request.test_drive_status === "closed_sold"
+                                ? "Closed / Sold"
+                                : request.status === "accepted"
+                                  ? "Viewing Accepted ✓"
+                                  : request.status === "rejected"
+                                    ? "Declined"
+                                    : "Pending"}
                       </span>
                     </div>
+                    {(request.test_drive_scheduled_at ||
+                      request.test_drive_completed_at) && (
+                      <p className="mt-2 text-sm text-muted-foreground">
+                        {request.test_drive_completed_at
+                          ? `Completed ${new Date(request.test_drive_completed_at).toLocaleString("en-KE")}`
+                          : `Scheduled ${new Date(request.test_drive_scheduled_at!).toLocaleString("en-KE")}`}
+                      </p>
+                    )}
+                    {request.test_drive_note && (
+                      <p className="mt-1 text-sm">
+                        Test-drive note: {request.test_drive_note}
+                      </p>
+                    )}
                     {request.confirmed_note && (
                       <p className="mt-2 text-sm">
                         Confirmed: {request.confirmed_note}
+                      </p>
+                    )}
+                    {request.preferred_date && (
+                      <p className="mt-1 text-sm text-muted-foreground">
+                        Preferred date: {request.preferred_date}
                       </p>
                     )}
                   </article>

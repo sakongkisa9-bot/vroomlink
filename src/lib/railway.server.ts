@@ -628,18 +628,83 @@ export async function createRailwayBuyerRegistration(input: {
   budgetKsh: number | null;
   paymentMethod: "cash" | "bank_finance" | "installment";
   notes: string | null;
-}): Promise<{ buyerId: string }> {
+}): Promise<{ success: true; buyerId: string }> {
+  const digits = input.phone.replace(/\D/g, "");
+  const normalizedPhone =
+    digits.startsWith("0")
+      ? `254${digits.slice(1)}`
+      : digits.startsWith("7") || digits.startsWith("1")
+        ? `254${digits}`
+        : digits;
   const result = await withRailwayTransaction({}, async (transaction) => {
     await transaction`
       select set_config('app.buyer_registration_return', 'true', true)
     `;
+    const [dealer] = await transaction<{ id: string }[]>`
+      select d.id
+      from dealers d
+      where d.slug = ${input.yardSlug}
+        and d.is_active
+        and d.subscription_status in ('trial', 'active')
+        and (
+          coalesce(d.current_period_end, d.subscription_expires_at) > now()
+          or (
+            d.subscription_status = 'active'
+            and d.current_period_end is null
+          )
+        )
+      limit 1
+    `;
+    if (!dealer)
+      throw new Error(
+        "The yard or selected vehicle is not available for registration.",
+      );
+
+    const [existing] = await transaction<{ id: string }[]>`
+      select id
+      from yard_buyers
+      where yard_id = ${dealer.id}::uuid
+        and status = 'pending_approval'
+        and created_at >= now() - interval '10 minutes'
+        and case
+          when regexp_replace(phone, '[^0-9]', '', 'g') like '0%' then
+            '254' || substr(regexp_replace(phone, '[^0-9]', '', 'g'), 2)
+          when regexp_replace(phone, '[^0-9]', '', 'g') like '7%'
+            or regexp_replace(phone, '[^0-9]', '', 'g') like '1%' then
+            '254' || regexp_replace(phone, '[^0-9]', '', 'g')
+          else regexp_replace(phone, '[^0-9]', '', 'g')
+        end = ${normalizedPhone}
+      order by created_at desc
+      limit 1
+    `;
+
+    if (existing) {
+      const [updated] = await transaction<{ id: string }[]>`
+        update yard_buyers
+        set full_name = ${input.fullName},
+          phone = ${normalizedPhone},
+          email = ${input.email},
+          national_id_or_passport = ${input.nationalIdOrPassport},
+          kra_pin = ${input.kraPin},
+          interested_vehicle_id = ${input.interestedVehicleId}::uuid,
+          budget_ksh = ${input.budgetKsh},
+          payment_method = ${input.paymentMethod},
+          notes = ${input.notes}
+        where id = ${existing.id}::uuid
+          and yard_id = ${dealer.id}::uuid
+          and status = 'pending_approval'
+        returning id
+      `;
+      if (updated) return { buyerId: String(updated.id), yardId: dealer.id, inserted: false };
+    }
+
     const [buyer] = await transaction<{ id: string; yard_id: string }[]>`
       insert into yard_buyers (
         yard_id, full_name, phone, email, national_id_or_passport, kra_pin,
         interested_vehicle_id, budget_ksh, payment_method, status,
         registered_by_source, notes
       )
-      select d.id, ${input.fullName}, ${input.phone}, ${input.email},
+      select d.id, ${input.fullName}, ${normalizedPhone}, ${input.email},
         ${input.nationalIdOrPassport}, ${input.kraPin},
         ${input.interestedVehicleId}::uuid, ${input.budgetKsh},
         ${input.paymentMethod}, 'pending_approval', 'self_qr', ${input.notes}
@@ -677,20 +742,26 @@ export async function createRailwayBuyerRegistration(input: {
       throw new Error(
         "The yard or selected vehicle is not available for registration.",
       );
-    return { buyerId: buyer.id, yardId: buyer.yard_id };
+    return {
+      buyerId: String(buyer.id),
+      yardId: String(buyer.yard_id),
+      inserted: true,
+    };
   });
 
-  const { sendPushToYardUsers } = await import("./push.server");
-  await sendPushToYardUsers(
-    result.yardId,
-    ["OWNER", "YARD_MANAGER"],
-    {
-      title: `New Walk-In Buyer Registration: ${input.fullName} — Tap to Approve`,
-      body: "A new walk-in buyer registration is waiting for approval.",
-      url: "/",
-    },
-  );
-  return { buyerId: result.buyerId };
+  if (result.inserted) {
+    const { sendPushToYardUsers } = await import("./push.server");
+    await sendPushToYardUsers(
+      result.yardId,
+      ["OWNER", "YARD_MANAGER"],
+      {
+        title: `New Walk-In Buyer Registration: ${input.fullName} — Tap to Approve`,
+        body: "A new walk-in buyer registration is waiting for approval.",
+        url: "/",
+      },
+    );
+  }
+  return { success: true, buyerId: String(result?.buyerId ?? "") };
 }
 
 export async function saveRailwayBuyerPushToken(
@@ -732,6 +803,15 @@ export async function getRailwayBuyerGarage(
     note: string | null;
     confirmed_note: string | null;
     confirmed_at: string | null;
+    test_drive_status:
+      | "not_scheduled"
+      | "test_drive_scheduled"
+      | "test_drive_completed"
+      | "negotiating"
+      | "closed_sold";
+    test_drive_note: string | null;
+    test_drive_scheduled_at: string | null;
+    test_drive_completed_at: string | null;
     created_at: string;
   }[];
   deposits: {
@@ -807,13 +887,25 @@ export async function getRailwayBuyerGarage(
         note: string | null;
         confirmed_note: string | null;
         confirmed_at: string | null;
+        test_drive_status:
+          | "not_scheduled"
+          | "test_drive_scheduled"
+          | "test_drive_completed"
+          | "negotiating"
+          | "closed_sold";
+        test_drive_note: string | null;
+        test_drive_scheduled_at: string | null;
+        test_drive_completed_at: string | null;
         created_at: string;
       }[]
     >`
       select b.id,
         c.year::text || ' ' || c.brand || ' ' || c.model as vehicle_name,
         b.status, b.preferred_date::text, b.note, b.confirmed_note,
-        b.confirmed_at::text, b.created_at::text
+        b.confirmed_at::text,
+        b.test_drive_status, b.test_drive_note,
+        b.test_drive_scheduled_at::text, b.test_drive_completed_at::text,
+        b.created_at::text
       from booking_deposits b
       join cars c on c.id = b.vehicle_id and c.dealer_id = b.dealer_id
       where b.dealer_id = ${yard.id}::uuid

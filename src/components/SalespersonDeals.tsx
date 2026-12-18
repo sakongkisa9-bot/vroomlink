@@ -17,6 +17,7 @@ import {
   createWalkInLead,
   submitVehicleDeal,
   updateWalkInLeadStatus,
+  updateViewingTestDrive,
 } from "@/lib/railway-admin.functions";
 import type { getSalespersonDashboard } from "@/lib/railway-admin.functions";
 import {
@@ -262,8 +263,11 @@ export function LeadsAndDeals({
 }) {
   const addLead = useServerFn(createWalkInLead);
   const setLeadStatus = useServerFn(updateWalkInLeadStatus);
+  const updateTestDrive = useServerFn(updateViewingTestDrive);
   const [saving, setSaving] = useState(false);
   const [leadForm, setLeadForm] = useState(0);
+  const [busyTestDriveId, setBusyTestDriveId] = useState<string | null>(null);
+  const [testDriveNotes, setTestDriveNotes] = useState<Record<string, string>>({});
 
   async function submitLead(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -300,6 +304,37 @@ export function LeadsAndDeals({
       toast.error(
         error instanceof Error ? error.message : "Could not update the lead.",
       );
+    }
+  }
+
+  async function changeTestDrive(
+    requestId: string,
+    action: "schedule" | "complete",
+  ) {
+    setBusyTestDriveId(requestId);
+    try {
+      await updateTestDrive({
+        data: {
+          requestId,
+          action,
+          note: testDriveNotes[requestId]?.trim() || undefined,
+        },
+      });
+      toast.success(
+        action === "schedule"
+          ? "Test drive scheduled."
+          : "Test drive completed.",
+      );
+      onChanged();
+    } catch (error) {
+      console.error("Could not update test drive", error);
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Could not update the test drive.",
+      );
+    } finally {
+      setBusyTestDriveId(null);
     }
   }
 
@@ -378,6 +413,96 @@ export function LeadsAndDeals({
               )}
             </tbody>
           </table>
+        </div>
+      </section>
+
+      <section className="rounded-2xl border bg-card p-5 shadow-sm">
+        <h2 className="text-xl font-semibold">Viewing &amp; test drives</h2>
+        <p className="text-sm text-muted-foreground">
+          Schedule and complete buyer test drives. Progress is shared with the broker and buyer.
+        </p>
+        <div className="mt-4 grid gap-3 lg:grid-cols-2">
+          {dashboard.viewingRequests.map((request) => {
+            const statusLabel =
+              request.test_drive_status === "test_drive_scheduled"
+                ? "Test Drive Scheduled"
+                : request.test_drive_status === "test_drive_completed"
+                  ? "Test Drive Completed"
+                  : request.test_drive_status === "negotiating"
+                    ? "Negotiating"
+                    : request.test_drive_status === "closed_sold"
+                      ? "Closed / Sold"
+                      : request.status === "accepted"
+                        ? "Viewing Accepted"
+                        : request.status === "rejected"
+                          ? "Declined"
+                          : "Pending";
+            return (
+              <article key={request.id} className="space-y-3 rounded-xl border p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="font-semibold">
+                      {request.year} {request.brand} {request.model}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {request.customer_name} · {request.customer_phone}
+                    </p>
+                  </div>
+                  <span className="rounded-full bg-violet-500/15 px-2.5 py-1 text-xs font-semibold text-violet-700">
+                    {statusLabel}
+                  </span>
+                </div>
+                {request.test_drive_scheduled_at && (
+                  <p className="text-xs text-muted-foreground">
+                    Scheduled {new Date(request.test_drive_scheduled_at).toLocaleString("en-KE")}
+                  </p>
+                )}
+                {request.preferred_date && (
+                  <p className="text-xs text-muted-foreground">
+                    Preferred date: {request.preferred_date}
+                  </p>
+                )}
+                {request.test_drive_note && (
+                  <p className="text-sm">Note: {request.test_drive_note}</p>
+                )}
+                <textarea
+                  value={testDriveNotes[request.id] ?? ""}
+                  onChange={(event) =>
+                    setTestDriveNotes((current) => ({
+                      ...current,
+                      [request.id]: event.target.value,
+                    }))
+                  }
+                  maxLength={500}
+                  placeholder="Optional quick note"
+                  className="min-h-16 w-full rounded-lg border bg-background px-3 py-2 text-sm"
+                />
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={busyTestDriveId === request.id}
+                    onClick={() => void changeTestDrive(request.id, "schedule")}
+                    className="h-9 rounded-lg border px-3 text-sm font-semibold hover:bg-muted disabled:opacity-50"
+                  >
+                    Start / Schedule Test Drive
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyTestDriveId === request.id}
+                    onClick={() => void changeTestDrive(request.id, "complete")}
+                    className="h-9 rounded-lg bg-primary px-3 text-sm font-semibold text-primary-foreground disabled:opacity-50"
+                  >
+                    Complete Test Drive
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+          {dashboard.viewingRequests.length === 0 && (
+            <p className="col-span-full rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
+              No viewing requests need test-drive tracking.
+            </p>
+          )}
         </div>
       </section>
 
