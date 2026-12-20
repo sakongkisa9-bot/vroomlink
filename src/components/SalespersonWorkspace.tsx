@@ -61,29 +61,32 @@ function StockCard({
   onSubmitDeal: () => void;
   onShare: () => void;
 }) {
+  const sellingPrice = Number(car.selling_price);
   const [depositPercent, setDepositPercent] = useState(20);
-  const [repaymentMonths, setRepaymentMonths] = useState(60);
+  const [customDepositAmount, setCustomDepositAmount] = useState(() =>
+    Number.isFinite(sellingPrice)
+      ? Math.round((sellingPrice * 20) / 100)
+      : 0,
+  );
+  const [customRepaymentMonths, setCustomRepaymentMonths] = useState(60);
   const [interestRate, setInterestRate] = useState(14);
 
-  const sellingPrice = Number(car.selling_price);
   const depositAmount =
-    Number.isFinite(sellingPrice) && Number.isFinite(depositPercent)
-      ? sellingPrice * (depositPercent / 100)
-      : 0;
+    Number.isFinite(customDepositAmount) ? Math.max(customDepositAmount, 0) : 0;
   const financedAmount = Math.max(sellingPrice - depositAmount, 0);
   const monthlyRate =
     Number.isFinite(interestRate) && interestRate >= 0
       ? interestRate / 100 / 12
       : 0;
   const monthlyInstallment =
-    financedAmount === 0 || repaymentMonths <= 0
+    financedAmount === 0 || customRepaymentMonths <= 0
       ? 0
       : monthlyRate === 0
-        ? financedAmount / repaymentMonths
+        ? financedAmount / customRepaymentMonths
         : (financedAmount *
             monthlyRate *
-            (1 + monthlyRate) ** repaymentMonths) /
-          ((1 + monthlyRate) ** repaymentMonths - 1);
+            (1 + monthlyRate) ** customRepaymentMonths) /
+          ((1 + monthlyRate) ** customRepaymentMonths - 1);
 
   const specs = [
     car.mileage_km > 0 ? `${car.mileage_km.toLocaleString("en-KE")} km` : null,
@@ -174,13 +177,42 @@ function StockCard({
                         key={percent}
                         type="button"
                         aria-pressed={depositPercent === percent}
-                        onClick={() => setDepositPercent(percent)}
+                        onClick={() => {
+                          setDepositPercent(percent);
+                          setCustomDepositAmount(
+                            Number.isFinite(sellingPrice)
+                              ? Math.round((sellingPrice * percent) / 100)
+                              : 0,
+                          );
+                        }}
                         className={`h-9 rounded-lg border text-sm font-semibold ${depositPercent === percent ? "border-primary bg-primary text-primary-foreground" : "hover:bg-muted"}`}
                       >
                         {percent}%
                       </button>
                     ))}
                   </div>
+                  <label className="block space-y-2 text-sm font-semibold">
+                    Or Custom Deposit (KSh)
+                    <input
+                      type="number"
+                      min="0"
+                      step="1"
+                      value={customDepositAmount}
+                      onChange={(event) => {
+                        const amount = event.currentTarget.valueAsNumber;
+                        const safeAmount = Number.isFinite(amount)
+                          ? Math.max(amount, 0)
+                          : 0;
+                        setCustomDepositAmount(safeAmount);
+                        if (Number.isFinite(sellingPrice) && sellingPrice > 0) {
+                          setDepositPercent(
+                            Math.round((safeAmount / sellingPrice) * 100),
+                          );
+                        }
+                      }}
+                      className="h-10 w-full rounded-lg border px-3 text-sm tabular-nums outline-none"
+                    />
+                  </label>
                 </fieldset>
                 <fieldset className="space-y-2">
                   <legend className="text-sm font-semibold">
@@ -191,14 +223,32 @@ function StockCard({
                       <button
                         key={months}
                         type="button"
-                        aria-pressed={repaymentMonths === months}
-                        onClick={() => setRepaymentMonths(months)}
-                        className={`h-9 rounded-lg border text-sm font-semibold ${repaymentMonths === months ? "border-primary bg-primary text-primary-foreground" : "hover:bg-muted"}`}
+                        aria-pressed={customRepaymentMonths === months}
+                        onClick={() => {
+                          setCustomRepaymentMonths(months);
+                        }}
+                        className={`h-9 rounded-lg border text-sm font-semibold ${customRepaymentMonths === months ? "border-primary bg-primary text-primary-foreground" : "hover:bg-muted"}`}
                       >
                         {months}
                       </button>
                     ))}
                   </div>
+                  <label className="block space-y-2 text-sm font-semibold">
+                    Or Custom Months
+                    <input
+                      type="number"
+                      min="1"
+                      step="1"
+                      value={customRepaymentMonths}
+                      onChange={(event) => {
+                        const months = event.currentTarget.valueAsNumber;
+                        setCustomRepaymentMonths(
+                          Number.isFinite(months) ? Math.max(months, 0) : 0,
+                        );
+                      }}
+                      className="h-10 w-full rounded-lg border px-3 text-sm tabular-nums outline-none"
+                    />
+                  </label>
                 </fieldset>
                 <label className="block space-y-2 text-sm font-semibold">
                   Interest Rate (p.a.)
@@ -238,6 +288,28 @@ function StockCard({
                     </p>
                   </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const vehicleName = `${car.year} ${car.brand} ${car.model}`;
+                    const message = [
+                      `Vehicle: ${vehicleName}`,
+                      `Selling Price: ${formatKsh(sellingPrice)}`,
+                      `Deposit Amount: ${formatKsh(depositAmount)}`,
+                      `Repayment Months: ${customRepaymentMonths}`,
+                      `Interest Rate: ${interestRate}% p.a.`,
+                      `Monthly Installment: ${formatKsh(monthlyInstallment)}`,
+                    ].join("\n");
+                    window.open(
+                      `https://wa.me/?text=${encodeURIComponent(message)}`,
+                      "_blank",
+                      "noopener,noreferrer",
+                    );
+                  }}
+                  className="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-semibold py-2.5 rounded-xl"
+                >
+                  Send Estimate on WhatsApp
+                </button>
               </div>
             </DialogContent>
           </Dialog>
