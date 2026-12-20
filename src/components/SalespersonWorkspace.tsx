@@ -161,7 +161,7 @@ function StockCard({
                 Finance Calculator
               </button>
             </DialogTrigger>
-            <DialogContent className="max-w-sm">
+            <DialogContent className="max-w-sm max-h-[90vh] overflow-y-auto">
               <DialogHeader>
                 <DialogTitle>Finance Calculator</DialogTitle>
                 <DialogDescription>
