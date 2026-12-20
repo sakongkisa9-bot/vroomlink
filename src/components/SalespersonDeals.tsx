@@ -494,6 +494,64 @@ export function LeadsAndDeals({
                   >
                     Complete Test Drive
                   </button>
+                  <button
+                    type="button"
+                    disabled={busyTestDriveId === request.id}
+                    onClick={async () => {
+                      setBusyTestDriveId(request.id);
+                      try {
+                        await updateTestDrive({
+                          data: {
+                            requestId: request.id,
+                            action: "negotiating",
+                            note: testDriveNotes[request.id]?.trim() || undefined,
+                          },
+                        });
+                        toast.success("Lead marked as negotiating.");
+                        onChanged();
+                      } catch (error) {
+                        toast.error(
+                          error instanceof Error
+                            ? error.message
+                            : "Could not update the lead.",
+                        );
+                      } finally {
+                        setBusyTestDriveId(null);
+                      }
+                    }}
+                    className="h-9 rounded-lg border px-3 text-sm font-semibold hover:bg-muted disabled:opacity-50"
+                  >
+                    Negotiating
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyTestDriveId === request.id}
+                    onClick={async () => {
+                      setBusyTestDriveId(request.id);
+                      try {
+                        await updateTestDrive({
+                          data: {
+                            requestId: request.id,
+                            action: "closed",
+                            note: testDriveNotes[request.id]?.trim() || undefined,
+                          },
+                        });
+                        toast.success("Lead marked as closed / sold.");
+                        onChanged();
+                      } catch (error) {
+                        toast.error(
+                          error instanceof Error
+                            ? error.message
+                            : "Could not update the lead.",
+                        );
+                      } finally {
+                        setBusyTestDriveId(null);
+                      }
+                    }}
+                    className="h-9 rounded-lg border px-3 text-sm font-semibold hover:bg-muted disabled:opacity-50"
+                  >
+                    Closed / Sold
+                  </button>
                 </div>
               </article>
             );

@@ -137,7 +137,7 @@ export function DealsQueue({
 
   async function actTestDrive(
     request: ViewingRequest,
-    action: "schedule" | "complete",
+    action: "schedule" | "complete" | "negotiating" | "closed",
   ) {
     setBusyViewingId(request.id);
     try {
@@ -151,7 +151,11 @@ export function DealsQueue({
       toast.success(
         action === "schedule"
           ? "Test drive scheduled."
-          : "Test drive completed.",
+          : action === "complete"
+            ? "Test drive completed."
+            : action === "negotiating"
+              ? "Lead marked as negotiating."
+              : "Lead marked as closed / sold.",
       );
       setViewingNote("");
       onChanged();
@@ -287,6 +291,22 @@ export function DealsQueue({
                       className="h-9 rounded-lg bg-primary px-3 text-sm font-semibold text-primary-foreground disabled:opacity-50"
                     >
                       Complete Test Drive
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyViewingId === request.id}
+                      onClick={() => void actTestDrive(request, "negotiating")}
+                      className="h-9 rounded-lg border px-3 text-sm font-semibold hover:bg-muted disabled:opacity-50"
+                    >
+                      Negotiating
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyViewingId === request.id}
+                      onClick={() => void actTestDrive(request, "closed")}
+                      className="h-9 rounded-lg border px-3 text-sm font-semibold hover:bg-muted disabled:opacity-50"
+                    >
+                      Closed / Sold
                     </button>
                   </>
                 )}
